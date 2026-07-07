@@ -14,8 +14,8 @@ interface Message {
   timestamp?: string;
 }
 
-// Detect backend port (FastAPI runs on 8000; Vite dev server runs on 5173)
-const API_BASE = window.location.port === '5173'
+// Detect backend port (FastAPI runs on 8000)
+const API_BASE = import.meta.env.DEV
   ? 'http://localhost:8000'
   : '';
 

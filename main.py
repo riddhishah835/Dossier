@@ -96,7 +96,7 @@ async def chat (request:chatRequest):
     update_history(request.session_id,history)
     return {"answer":answer}
 @app.get("/sessions") # for the side like chatbar 
-def list_sessions():
+def get_sessions_route():
     return {"sessions":list_sessions()}
    
 @app.get("/sessions/{session_id}")
