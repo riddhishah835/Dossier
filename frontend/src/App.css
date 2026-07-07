@@ -1,0 +1,543 @@
+/* Import Google Font for Monospace style */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&display=swap');
+
+:root {
+    --primary: #00ff41;
+    --primary-dim: #008f11;
+    --primary-glow: rgba(0, 255, 65, 0.4);
+    --bg: #000000;
+    --error: #ff3333;
+    --error-glow: rgba(255, 51, 51, 0.4);
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    background-color: var(--bg);
+    color: var(--primary);
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 13px;
+    height: 100vh;
+    overflow: hidden;
+    position: relative;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    /* Subtle CRT flicker */
+    animation: crt-flicker 0.15s ease infinite;
+    text-shadow: 0 0 2px rgba(0, 255, 65, 0.3);
+}
+
+/* CRT Effects Overlays */
+.crt-scanline {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+        rgba(0, 255, 65, 0) 0%,
+        rgba(0, 255, 65, 0.04) 10%,
+        rgba(0, 255, 65, 0) 20%
+    );
+    background-size: 100% 30px;
+    animation: scroll-scanline 18s linear infinite;
+    pointer-events: none;
+    z-index: 1000;
+}
+
+.crt-grill {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+        rgba(0, 0, 0, 0) 50%,
+        rgba(0, 0, 0, 0.25) 50%
+    ), linear-gradient(
+        90deg,
+        rgba(255, 0, 0, 0.03),
+        rgba(0, 255, 0, 0.01),
+        rgba(0, 0, 255, 0.03)
+    );
+    background-size: 100% 3px, 9px 100%;
+    pointer-events: none;
+    z-index: 1001;
+}
+
+.crt-vignette {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.8) 100%);
+    pointer-events: none;
+    z-index: 1002;
+}
+
+@keyframes scroll-scanline {
+    0% { background-position: 0 0; }
+    100% { background-position: 0 100%; }
+}
+
+@keyframes crt-flicker {
+    0% { opacity: 0.99; }
+    50% { opacity: 1; }
+    100% { opacity: 0.99; }
+}
+
+/* Screen Glitch on Boot */
+@keyframes glitch-boot {
+    0% { transform: scale(1, 1) translate(0); filter: brightness(1); }
+    1% { transform: scale(1, 0.02) translate(0, -10px); filter: brightness(3); }
+    2% { transform: scale(1, 1) translate(2px, 2px); filter: brightness(1.5); }
+    3% { transform: scale(1, 1) translate(-2px, -2px); }
+    4% { transform: scale(1, 1) translate(0); }
+    100% { transform: scale(1, 1) translate(0); }
+}
+
+.boot-active {
+    animation: glitch-boot 0.8s ease-out 1;
+}
+
+/* Layout Framework */
+.terminal-container {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100vh;
+    border: 1px solid var(--primary);
+    background-color: var(--bg);
+}
+
+/* Classification Header Bar */
+.classification-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--primary);
+    padding: 8px 16px;
+    font-size: 12px;
+    background-color: var(--bg);
+    z-index: 10;
+}
+
+.badge-redacted {
+    border: 1px solid var(--primary);
+    padding: 2px 8px;
+    background-color: rgba(0, 255, 65, 0.1);
+    font-weight: 700;
+    letter-spacing: 2px;
+    box-shadow: 0 0 5px var(--primary-glow);
+}
+
+.session-info {
+    letter-spacing: 1px;
+}
+
+.connection-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.status-dot {
+    width: 7px;
+    height: 7px;
+    background-color: var(--primary);
+    box-shadow: 0 0 6px var(--primary);
+    animation: pulse-dot 1.5s infinite;
+}
+
+@keyframes pulse-dot {
+    0%, 100% { opacity: 0.2; }
+    50% { opacity: 1; }
+}
+
+/* Main Body Split */
+.terminal-body {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+}
+
+/* Leftmost Panel - Prior Dossiers / History */
+/* Sidebar Toggle Button */
+.sidebar-toggle-btn {
+    background: transparent;
+    border: 1px solid var(--primary);
+    color: var(--primary);
+    padding: 4px 8px;
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    text-shadow: 0 0 2px var(--primary-glow);
+    transition: all 0.15s ease;
+}
+
+.sidebar-toggle-btn:hover {
+    background-color: var(--primary);
+    color: #000;
+    box-shadow: 0 0 6px var(--primary);
+    text-shadow: none;
+}
+
+.sidebar-panel {
+    width: 280px;
+    border-right: 1px solid var(--primary);
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    gap: 16px;
+    background-color: var(--bg);
+    overflow: hidden;
+    transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), padding 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.3s ease;
+}
+
+.sidebar-panel.collapsed {
+    width: 0px;
+    padding-left: 0px;
+    padding-right: 0px;
+    border-right-color: transparent;
+}
+
+.sidebar-panel.collapsed * {
+    display: none;
+}
+
+.session-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    overflow-y: auto;
+}
+
+/* Styling for session items in list (monospace, green-on-black terminal style) */
+.session-item {
+    border: 1px solid var(--primary-dim);
+    padding: 10px;
+    background-color: #020202;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.session-item:hover {
+    background-color: rgba(0, 255, 65, 0.05);
+    border-color: var(--primary);
+    box-shadow: 0 0 5px rgba(0, 255, 65, 0.2);
+}
+
+/* Highlight currently active session */
+.session-item.active {
+    background-color: rgba(0, 255, 65, 0.15);
+    border-color: var(--primary);
+    box-shadow: 0 0 8px var(--primary-glow);
+}
+
+.session-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--primary);
+    word-break: break-all;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Active text styling (with a > marker or brighter) */
+.session-item.active .session-title::before {
+    content: "> ";
+    font-weight: 900;
+    color: var(--primary);
+}
+
+.session-date {
+    font-size: 9px;
+    color: var(--primary-dim);
+}
+
+/* Middle Panel - Dossier Upload */
+.dossier-panel {
+    width: 320px;
+    border-right: 1px solid var(--primary);
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    gap: 16px;
+    background-color: var(--bg);
+    overflow-y: auto;
+}
+
+.panel-heading {
+    font-weight: 700;
+    font-size: 14px;
+    letter-spacing: 1.5px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed var(--primary);
+}
+
+/* Drag & Drop slot styling */
+.dossier-slot {
+    border: 1px dashed var(--primary);
+    background-color: #030303;
+    padding: 20px 12px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.25s ease;
+    position: relative;
+}
+
+.dossier-slot:hover, .dossier-slot.dragover {
+    background-color: rgba(0, 255, 65, 0.05);
+    border-style: solid;
+    box-shadow: inset 0 0 8px rgba(0, 255, 65, 0.2);
+}
+
+.slot-opening {
+    height: 3px;
+    background-color: #000;
+    border: 1px solid var(--primary-dim);
+    margin-bottom: 12px;
+    box-shadow: 0 0 4px rgba(0, 255, 65, 0.2);
+}
+
+.slot-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+}
+
+.slot-subtext {
+    font-size: 9px;
+    color: var(--primary-dim);
+}
+
+/* Metadata Log Box */
+.dossier-metadata {
+    border: 1px solid var(--primary);
+    padding: 12px;
+    background-color: #010101;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.meta-row {
+    display: flex;
+    justify-content: space-between;
+}
+
+.dimmed {
+    color: var(--primary-dim);
+}
+
+/* Protocol Instructions block */
+.protocol-instructions {
+    font-size: 10px;
+    color: var(--primary-dim);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: auto;
+    border-top: 1px dashed var(--primary-dim);
+    padding-top: 12px;
+}
+
+.protocol-instructions h4 {
+    color: var(--primary);
+    font-weight: 700;
+}
+
+.protocol-instructions ol {
+    padding-left: 12px;
+}
+
+.protocol-instructions li {
+    margin-bottom: 4px;
+}
+
+/* Right Panel - Terminal Chat Log */
+.chat-panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--bg);
+    overflow: hidden;
+}
+
+.chat-log {
+    flex: 1;
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    scroll-behavior: smooth;
+}
+
+/* Log elements formatting */
+.log-row {
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.log-row.system {
+    color: var(--primary-dim);
+}
+
+.log-row.operator {
+    color: var(--primary);
+}
+
+.log-row.analyst {
+    color: #79ff96; /* slightly different shade of green for analyst output */
+    text-shadow: 0 0 3px rgba(121, 255, 150, 0.2);
+}
+
+.log-row.error {
+    color: var(--error);
+    text-shadow: 0 0 5px var(--error-glow);
+}
+
+.timestamp {
+    color: var(--primary-dim);
+    margin-right: 8px;
+    font-size: 11px;
+}
+
+.role-label {
+    font-weight: 700;
+    margin-right: 6px;
+}
+
+/* Input Area Footer */
+.terminal-input-bar {
+    display: flex;
+    align-items: center;
+    border-top: 1px solid var(--primary);
+    padding: 12px 16px;
+    background-color: var(--bg);
+    gap: 8px;
+}
+
+.prompt-char {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.terminal-input-bar input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--primary);
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 14px;
+    caret-color: transparent; /* custom blinking cursor */
+}
+
+.terminal-input-bar input::placeholder {
+    color: var(--primary-dim);
+}
+
+.blinking-cursor {
+    font-weight: 700;
+    color: var(--primary);
+    animation: blink 0.8s step-end infinite;
+    margin-left: -4px;
+}
+
+@keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0; }
+}
+
+#transmit-btn {
+    background: transparent;
+    border: 1px solid var(--primary);
+    color: var(--primary);
+    padding: 6px 16px;
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    text-shadow: 0 0 2px var(--primary-glow);
+    transition: all 0.15s ease;
+}
+
+#transmit-btn:hover {
+    background-color: var(--primary);
+    color: #000;
+    box-shadow: 0 0 8px var(--primary);
+    text-shadow: none;
+}
+
+#transmit-btn:disabled {
+    border-color: var(--primary-dim);
+    color: var(--primary-dim);
+    text-shadow: none;
+    cursor: not-allowed;
+}
+
+/* Custom retro scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.9);
+    border-left: 1px solid var(--primary-dim);
+}
+::-webkit-scrollbar-thumb {
+    background: var(--primary-dim);
+}
+::-webkit-scrollbar-thumb:hover {
+    background: var(--primary);
+}
+
+/* Responsive Layout Configuration */
+@media (max-width: 992px) {
+    .terminal-body {
+        flex-direction: column;
+        overflow-y: auto;
+    }
+    .sidebar-panel {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--primary);
+        height: 200px;
+        flex-shrink: 0;
+        transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1), padding 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.3s ease;
+    }
+    .sidebar-panel.collapsed {
+        height: 0px;
+        padding-top: 0px;
+        padding-bottom: 0px;
+        border-bottom-color: transparent;
+    }
+    .sidebar-panel.collapsed * {
+        display: none;
+    }
+    .dossier-panel {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--primary);
+        height: auto;
+        flex-shrink: 0;
+    }
+    .protocol-instructions {
+        display: none; /* Hide instructions on small mobile to save space */
+    }
+}
