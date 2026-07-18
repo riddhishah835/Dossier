@@ -14,15 +14,14 @@ interface Message {
   timestamp?: string;
 }
 
-// Detect backend port (FastAPI runs on 8000)
-const API_BASE = import.meta.env.DEV
-  ? 'http://localhost:8000'
-  : '';
+// Chrome extension always talks to the local FastAPI backend on port 8000
+const API_BASE = 'http://localhost:8000';
 
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(window.innerWidth > 992);
+  // Default sidebar to collapsed — extension popups don't have a reliable viewport width at init
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
   const [activeFilename, setActiveFilename] = useState<string>('NONE');
   const [activeChunkCount, setActiveChunkCount] = useState<number>(0);
   

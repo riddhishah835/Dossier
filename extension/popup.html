@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body {
+      width: 320px;
+      background: #000;
+      color: #00ff41;
+      font-family: monospace;
+      padding: 12px;
+    }
+    #selectedText {
+      border: 1px solid #00ff41;
+      padding: 8px;
+      min-height: 60px;
+      margin-bottom: 8px;
+      white-space: pre-wrap;
+    }
+    button {
+      background: #000;
+      color: #00ff41;
+      border: 1px solid #00ff41;
+      padding: 6px 12px;
+      cursor: pointer;
+      width: 100%;
+    }
+    #answer {
+      margin-top: 8px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="selectedText">No text selected.</div>
+  <button id="explainBtn">EXPLAIN</button>
+  <div id="answer"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

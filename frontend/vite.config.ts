@@ -5,7 +5,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   build: {
-    outDir: '../static',
+    // Output into the extension folder so Chrome can load it as the popup
+    outDir: '../extension/dist',
     emptyOutDir: true,
   }
 })

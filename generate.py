@@ -57,3 +57,17 @@ if __name__ == "__main__":
     ]
     answer = generate_answer("What pigment makes plants look green?", test_context)
     print(answer)
+
+def explain_text(text: str) -> str:
+    prompt = f"""Explain the following text clearly and concisely, as if to someone unfamiliar with the topic:
+
+{text}
+
+Explanation:"""
+
+    client = genai.Client()
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+    )
+    return response.text

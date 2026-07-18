@@ -9,7 +9,7 @@ import chromadb
 from chunking import chunk_text
 from embeddings import get_embedding_function
 from pydantic import BaseModel
-from generate import generate_answer
+from generate import generate_answer,explain_text
 import uuid
 from fastapi import HTTPException
 from datetime import datetime, timezone
@@ -18,7 +18,8 @@ from database import init_db, save_session, get_session, list_sessions, update_h
 class chatRequest(BaseModel):
     question:str # every request needs questions and a session_id 
     session_id:str # baseModel code .. fast api will automatically validate any request agaist this so u dont ahave to manually validate it 
-
+class ExplainRequest(BaseModel):
+    text:str
 app= FastAPI()
 init_db()
 client=chromadb.PersistentClient(path="./chroma_db")
@@ -109,6 +110,14 @@ def get_session_route(session_id:str):
         "history":session_data["history"],# get (value,default )
         "chunk_count":session_data["chunk_count"],
     }
+@app.post("/explain")
+async def explain (request:ExplainRequest):
+    if not request.text.strip():
+        raise HTTPException(status_code=400,detail="NO TEXT PROVIDED")
+    
+   
+    answer=explain_text(request.text)
+    return {"answer":answer}
 
 import os
 from fastapi.staticfiles import StaticFiles
@@ -117,6 +126,4 @@ from fastapi.responses import FileResponse
 STATIC_DIR = "./static"
 if os.path.exists(STATIC_DIR):
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
-
-
 

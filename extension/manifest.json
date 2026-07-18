@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "DOSSIER",
+  "version": "0.1",
+  "description": "Explain any selected text using your local AI backend.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "DOSSIER",
+    "default_popup":"popup.html"
+  }
+}

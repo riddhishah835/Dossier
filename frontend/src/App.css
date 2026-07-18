@@ -21,7 +21,9 @@ body {
     color: var(--primary);
     font-family: 'IBM Plex Mono', 'Courier New', monospace;
     font-size: 13px;
-    height: 100vh;
+    /* Fixed popup dimensions for Chrome extension */
+    width: 720px;
+    height: 580px;
     overflow: hidden;
     position: relative;
     text-transform: uppercase;
@@ -109,8 +111,9 @@ body {
 .terminal-container {
     display: flex;
     flex-direction: column;
-    width: 100vw;
-    height: 100vh;
+    /* Fixed popup size for Chrome extension (matches body dimensions) */
+    width: 720px;
+    height: 580px;
     border: 1px solid var(--primary);
     background-color: var(--bg);
 }
