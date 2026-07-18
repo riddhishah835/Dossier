@@ -9,7 +9,7 @@
       font-family: monospace;
       padding: 12px;
     }
-    #selectedText {
+    #selectedText, #chatLog {
       border: 1px solid #00ff41;
       padding: 8px;
       min-height: 60px;
@@ -23,16 +23,38 @@
       padding: 6px 12px;
       cursor: pointer;
       width: 100%;
+      margin-bottom: 8px;
+    }
+    input[type="text"] {
+      background: #000;
+      color: #00ff41;
+      border: 1px solid #00ff41;
+      width: 100%;
+      padding: 6px;
+      margin-bottom: 8px;
+      box-sizing: border-box;
     }
     #answer {
       margin-top: 8px;
       white-space: pre-wrap;
     }
+    hr {
+      border-color: #00ff41;
+      margin: 12px 0;
+    }
   </style>
 </head>
 <body>
+  <div id="pdfStatus">NO DOCUMENT LOADED</div>
+  <input type="file" id="pdfInput" accept=".pdf" />
+  <div id="chatLog"></div>
+  <input type="text" id="questionInput" placeholder="Ask about this PDF..." />
+  <button id="askBtn">ASK</button>
+
+  <hr />
+
   <div id="selectedText">No text selected.</div>
-  <button id="explainBtn">EXPLAIN</button>
+  <button id="explainBtn">EXPLAIN SELECTED TEXT</button>
   <div id="answer"></div>
 
   <script src="popup.js"></script>

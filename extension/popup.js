@@ -1,3 +1,79 @@
+const BACKEND_URL = "http://localhost:8000";
+
+// Load any previously saved session for this popup session.
+// chrome.storage.local.get returns its result via a callback, not a
+// normal return value - this is because reading storage is itself an
+// async operation, same reasoning as await file.read() on your backend.
+chrome.storage.local.get(["dossierSessionId", "dossierFilename"], (data) => {
+  if (data.dossierSessionId) {
+    document.getElementById("pdfStatus").innerText =
+      `LOADED: ${data.dossierFilename}`;
+  }
+});
+
+document.getElementById("pdfInput").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  document.getElementById("pdfStatus").innerText = "INDEXING...";
+
+  // FormData is the browser's built-in way to build a multipart/form-data
+  // request - the same format curl's -F flag builds. This is how we send
+  // an actual file over HTTP from JavaScript.
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const res = await fetch(`${BACKEND_URL}/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+
+    // Save the session_id persistently, so it survives the popup closing.
+    chrome.storage.local.set({
+      dossierSessionId: data.session_id,
+      dossierFilename: data.filename,
+    });
+
+    document.getElementById("pdfStatus").innerText =
+      `LOADED: ${data.filename} (${data.chunk_count} chunks)`;
+  } catch (err) {
+    document.getElementById("pdfStatus").innerText = "UPLOAD FAILED";
+  }
+});
+
+document.getElementById("askBtn").addEventListener("click", () => {
+  const question = document.getElementById("questionInput").value;
+  if (!question.trim()) return;
+
+  chrome.storage.local.get(["dossierSessionId"], async (data) => {
+    if (!data.dossierSessionId) {
+      document.getElementById("chatLog").innerText = "NO DOCUMENT LOADED";
+      return;
+    }
+
+    const chatLog = document.getElementById("chatLog");
+    chatLog.innerText += `\nYou: ${question}\n`;
+
+    try {
+      const res = await fetch(`${BACKEND_URL}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: question,
+          session_id: data.dossierSessionId,
+        }),
+      });
+      const result = await res.json();
+      chatLog.innerText += `Assistant: ${result.answer}\n`;
+    } catch (err) {
+      chatLog.innerText += "Error: could not reach backend.\n";
+    }
+
+    document.getElementById("questionInput").value = "";
+  });
+});
 // This runs the moment the popup opens.
 // chrome.tabs.query asks Chrome: "give me info about the currently active tab."
 chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
