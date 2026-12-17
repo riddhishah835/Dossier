@@ -1,4 +1,11 @@
-const BACKEND_URL = "http://localhost:8000";
+// Load backend URL from storage (with fallback to localhost)
+let BACKEND_URL = "http://localhost:8000";
+
+chrome.storage.sync.get(["backendUrl"], (data) => {
+  if (data.backendUrl) {
+    BACKEND_URL = data.backendUrl;
+  }
+});
 
 // Load any previously saved session for this popup session.
 // chrome.storage.local.get returns its result via a callback, not a
@@ -108,7 +115,7 @@ document.getElementById("explainBtn").addEventListener("click", () => {
   const text = document.getElementById("selectedText").innerText;
   document.getElementById("answer").innerText = "Thinking...";
 
-  fetch("http://localhost:8000/explain", {
+  fetch(`${BACKEND_URL}/explain`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: text }),
@@ -120,4 +127,22 @@ document.getElementById("explainBtn").addEventListener("click", () => {
     .catch((err) => {
       document.getElementById("answer").innerText = "Error: could not reach backend.";
     });
+});
+
+// Backend URL settings
+document.getElementById("saveBackendUrl").addEventListener("click", () => {
+  const url = document.getElementById("backendUrlInput").value.trim();
+  if (!url) return;
+
+  chrome.storage.sync.set({ backendUrl: url }, () => {
+    BACKEND_URL = url;
+    alert("Backend URL saved!");
+  });
+});
+
+// Load saved backend URL into input
+chrome.storage.sync.get(["backendUrl"], (data) => {
+  if (data.backendUrl) {
+    document.getElementById("backendUrlInput").value = data.backendUrl;
+  }
 });

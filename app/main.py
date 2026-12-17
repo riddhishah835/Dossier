@@ -1,0 +1,290 @@
+from dotenv import load_dotenv
+load_dotenv()
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi import UploadFile, File, BackgroundTasks
+from app.services.pdf_utils import extract_text_from_pdf
+import chromadb
+from app.services.chunking_tokens import chunk_text_by_tokens
+from app.services.embeddings import get_embedding_function
+from app.services.web_to_pdf import convert_webpage_to_pdf
+from pydantic import BaseModel, HttpUrl
+from app.services.generate import (
+    generate_answer,
+    explain_text,
+    MissingAPIKeyError,
+    RateLimitError,
+    QuotaExceededError,
+    LLMError,
+)
+import uuid
+import re
+import os
+import requests
+from fastapi import HTTPException
+from datetime import datetime, timezone
+from app.core.database import (
+    init_db,
+    save_session_sync as save_session,
+    get_session_sync as get_session,
+    list_sessions_sync as list_sessions,
+    update_history_sync as update_history,
+    close_db,
+    delete_session_sync,
+)
+from app.core.config import settings, get_cors_origins
+from app.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+def sanitize_collection_name(name: str) -> str:
+    """Sanitize a string to be safe for Chroma collection names."""
+    sanitized = re.sub(r'[^a-zA-Z0-9_-]', '_', name)
+    sanitized = sanitized[:63]
+    if not sanitized or not sanitized[0].isalnum():
+        sanitized = 'c_' + sanitized
+    if not sanitized[-1].isalnum():
+        sanitized = sanitized + 'c'
+    return sanitized
+
+
+COLLECTION_NAME = settings.collection_name
+
+
+class ChatRequest(BaseModel):
+    question: str
+    session_id: str
+
+
+class ExplainRequest(BaseModel):
+    text: str
+
+
+class WebToPDFRequest(BaseModel):
+    url: HttpUrl
+    title: str | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    yield
+    await close_db()
+
+
+app = FastAPI(lifespan=lifespan)
+client = chromadb.PersistentClient(path=settings.chroma_path)
+embedding_fn = get_embedding_function()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_cors_origins(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health_check():
+    chroma_status = "unknown"
+    try:
+        client.heartbeat()
+        chroma_status = "healthy"
+    except Exception:
+        chroma_status = "unhealthy"
+    return {"status": "ok", "chromadb": chroma_status}
+
+
+@app.post("/upload")
+async def upload_pdf(file: UploadFile = File(...)):
+    if not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="ONLY PDF FILES ARE ACCEPTED")
+
+    contents = await file.read()
+    save_path = f"data/{file.filename}"
+    with open(save_path, "wb") as f:
+        f.write(contents)
+
+    session_id = uuid.uuid4().hex
+
+    try:
+        text = extract_text_from_pdf(save_path)
+    except Exception as e:
+        logger.error("pdf_extraction_failed", error=repr(e), filename=file.filename)
+        raise HTTPException(status_code=400, detail="COULD NOT READ THIS PDF")
+
+    chunks = chunk_text_by_tokens(text, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
+    if not chunks:
+        raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN PDF")
+
+    collection = client.get_or_create_collection(
+        name=COLLECTION_NAME,
+        embedding_function=embedding_fn,
+    )
+
+    ids = [f"{session_id}-chunk-{i}" for i in range(len(chunks))]
+    metadatas = [
+        {"source": file.filename, "chunk_index": i, "session_id": session_id}
+        for i in range(len(chunks))
+    ]
+    collection.add(documents=chunks, ids=ids, metadatas=metadatas)
+
+    save_session(
+        session_id=session_id,
+        filename=file.filename,
+        chunk_count=len(chunks),
+        uploaded_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+    logger.info("pdf_uploaded", session_id=session_id, filename=file.filename, chunks=len(chunks))
+    return {"filename": file.filename, "chunk_count": len(chunks), "session_id": session_id}
+
+
+@app.post("/chat")
+async def chat(request: ChatRequest):
+    try:
+        collection = client.get_collection(
+            name=COLLECTION_NAME,
+            embedding_function=embedding_fn,
+        )
+
+    except Exception as e:
+        logger.error("chromadb_collection_error", error=repr(e), session_id=request.session_id)
+        raise HTTPException(status_code=400, detail="NO DOCUMENT LOADED FOR THIS SESSION")
+
+    results = collection.query(
+        query_texts=[request.question],
+        n_results=settings.default_n_results,
+        where={"session_id": request.session_id},
+    )
+
+    chunks = results["documents"][0] if results["documents"] else []
+    if not chunks:
+        logger.warning("no_chunks_found", session_id=request.session_id, question=request.question)
+        raise HTTPException(status_code=404, detail="NO RELEVANT CHUNKS FOUND FOR THIS SESSION")
+
+    session_data = get_session(request.session_id)
+    history = session_data["history"] if session_data else []
+    history_text = ""
+    for turn in history:
+        history_text += f"{turn['role']}:{turn['content']}\n"
+    combined_context = chunks + [f"conversation so far:\n{history_text}"]
+
+    try:
+        answer = generate_answer(request.question, combined_context)
+        logger.info("chat_response_generated", session_id=request.session_id, question_length=len(request.question))
+    except MissingAPIKeyError as e:
+        logger.error("llm_missing_api_key", session_id=request.session_id)
+        raise HTTPException(status_code=503, detail="LLM service not configured")
+    except RateLimitError as e:
+        logger.warning("llm_rate_limited", session_id=request.session_id)
+        raise HTTPException(status_code=429, detail="LLM rate limit exceeded, please try again")
+    except QuotaExceededError as e:
+        logger.error("llm_quota_exceeded", session_id=request.session_id)
+        raise HTTPException(status_code=503, detail="LLM quota exceeded")
+    except LLMError as e:
+        logger.error("llm_error", session_id=request.session_id, error=str(e))
+        raise HTTPException(status_code=502, detail=f"LLM error: {e}")
+
+    history.append({"role": "user", "content": request.question})
+    history.append({"role": "assistant", "content": answer})
+    update_history(request.session_id, history)
+    return {"answer": answer, "sources": results["metadatas"][0] if results["metadatas"] else []}
+
+
+@app.get("/sessions")
+def get_sessions_route():
+    return {"sessions": list_sessions()}
+
+
+@app.get("/sessions/{session_id}")
+def get_session_route(session_id: str):
+    session_data = get_session(session_id)
+    if session_data is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    return {
+        "filename": session_data["filename"],
+        "history": session_data["history"],
+        "chunk_count": session_data["chunk_count"],
+    }
+
+
+@app.delete("/sessions/{session_id}")
+def delete_session_route(session_id: str):
+    deleted = delete_session_sync(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+
+    try:
+        collection = client.get_collection(name=COLLECTION_NAME, embedding_function=embedding_fn)
+        collection.delete(where={"session_id": session_id})
+        logger.info("session_deleted", session_id=session_id, chroma_cleanup="success")
+    except Exception as e:
+        logger.warning("chroma_cleanup_failed", session_id=session_id, error=str(e))
+
+    return {"deleted": True, "session_id": session_id}
+
+
+@app.post("/explain")
+async def explain(request: ExplainRequest):
+    if not request.text.strip():
+        raise HTTPException(status_code=400, detail="NO TEXT PROVIDED")
+
+    try:
+        answer = explain_text(request.text)
+    except MissingAPIKeyError as e:
+        raise HTTPException(status_code=503, detail="LLM service not configured")
+    except RateLimitError as e:
+        raise HTTPException(status_code=429, detail="LLM rate limit exceeded, please try again")
+    except QuotaExceededError as e:
+        raise HTTPException(status_code=503, detail="LLM quota exceeded")
+    except LLMError as e:
+        raise HTTPException(status_code=502, detail=f"LLM error: {e}")
+
+    return {"answer": answer}
+
+
+@app.post("/web-to-pdf")
+async def web_to_pdf(request: WebToPDFRequest, background_tasks: BackgroundTasks):
+    """Convert a web page to a clean, printable PDF."""
+    import tempfile
+    from pathlib import Path
+    
+    try:
+        # Create temp file for PDF output
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            temp_path = tmp.name
+        
+        # Convert in background
+        result = convert_webpage_to_pdf(str(request.url), temp_path, request.title)
+        
+        # Return the file
+        from fastapi.responses import FileResponse
+        filename = f"{result['title'].replace(' ', '_')}.pdf"
+        
+        # Schedule cleanup
+        background_tasks.add_task(lambda: Path(temp_path).unlink(missing_ok=True))
+        
+        return FileResponse(
+            temp_path,
+            media_type="application/pdf",
+            filename=filename,
+        )
+    except requests.RequestException as e:
+        logger.error("web_to_pdf_fetch_failed", url=str(request.url), error=str(e))
+        raise HTTPException(status_code=400, detail=f"Failed to fetch URL: {e}")
+    except Exception as e:
+        logger.error("web_to_pdf_conversion_failed", url=str(request.url), error=str(e))
+        raise HTTPException(status_code=500, detail=f"Conversion failed: {e}")
+
+
+import os
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+
+STATIC_DIR = "./static"
+if os.path.exists(STATIC_DIR):
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

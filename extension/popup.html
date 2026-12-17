@@ -42,6 +42,23 @@
       border-color: #00ff41;
       margin: 12px 0;
     }
+    .settings-section {
+      border-top: 1px solid #00ff41;
+      padding-top: 12px;
+      margin-top: 12px;
+    }
+    .settings-section label {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 11px;
+    }
+    .settings-section input[type="text"] {
+      font-size: 11px;
+    }
+    .settings-section button {
+      font-size: 11px;
+      padding: 4px 8px;
+    }
   </style>
 </head>
 <body>
@@ -56,6 +73,12 @@
   <div id="selectedText">No text selected.</div>
   <button id="explainBtn">EXPLAIN SELECTED TEXT</button>
   <div id="answer"></div>
+
+  <div class="settings-section">
+    <label>Backend URL:</label>
+    <input type="text" id="backendUrlInput" placeholder="http://localhost:8000" />
+    <button id="saveBackendUrl">SAVE BACKEND URL</button>
+  </div>
 
   <script src="popup.js"></script>
 </body>

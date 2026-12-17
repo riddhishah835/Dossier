@@ -15,7 +15,7 @@ interface Message {
 }
 
 // Chrome extension always talks to the local FastAPI backend on port 8000
-const API_BASE = 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -63,6 +63,15 @@ export default function App() {
       }, 800);
       return () => clearTimeout(timer);
     }
+  }, []);
+
+  // Cleanup typewriter animation on unmount
+  useEffect(() => {
+    return () => {
+      if (typewriterIntervalRef.current) {
+        cancelAnimationFrame(typewriterIntervalRef.current);
+      }
+    };
   }, []);
 
   // Effect: Scroll chat log to bottom whenever content updates
@@ -258,24 +267,30 @@ export default function App() {
     }
   };
 
-  // Typewriter reveal
+  // Typewriter reveal using requestAnimationFrame
   const startTypewriter = (text: string) => {
     setIsTypingText(true);
     setTypedText('');
-    
-    let index = 0;
-    if (typewriterIntervalRef.current) {
-      clearInterval(typewriterIntervalRef.current);
-    }
 
-    typewriterIntervalRef.current = window.setInterval(() => {
+    let index = 0;
+    let lastFrameTime = 0;
+    const charsPerFrame = 2; // Characters per animation frame
+    const frameInterval = 50; // ms between frames (~20fps)
+
+    const animate = (currentTime: number) => {
+      if (!isTypingText) return;
+
+      if (currentTime - lastFrameTime >= frameInterval) {
+        lastFrameTime = currentTime;
+
+        const nextIndex = Math.min(index + charsPerFrame, text.length);
+        setTypedText(text.slice(0, nextIndex));
+        index = nextIndex;
+      }
+
       if (index < text.length) {
-        setTypedText(prev => prev + text.charAt(index));
-        index++;
+        typewriterIntervalRef.current = requestAnimationFrame(animate);
       } else {
-        if (typewriterIntervalRef.current) {
-          clearInterval(typewriterIntervalRef.current);
-        }
         setIsTypingText(false);
         setHistory(prev => [...prev, {
           role: 'assistant',
@@ -284,7 +299,9 @@ export default function App() {
         }]);
         setTypedText('');
       }
-    }, 15);
+    };
+
+    typewriterIntervalRef.current = requestAnimationFrame(animate);
   };
 
   return (
