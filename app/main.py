@@ -10,7 +10,8 @@ from app.services.pdf_utils import TooManyScannedPagesError, extract_pages, extr
 from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
 from app.services.brief import write_brief
-from app.services.chunking_tokens import chunk_text_by_tokens
+from app.services.chunking_tokens import chunk_pages
+from app.services.citations import check_quotes
 from app.services.calendar_export import build_calendar
 from app.services.compare import DocumentsTooLongError, compare_documents
 from app.services.deadlines import DocumentTooLongError, extract_deadlines
@@ -18,7 +19,7 @@ from app.services.embeddings import get_embedding_function
 from app.services.web_to_pdf import convert_webpage_to_pdf
 from pydantic import BaseModel, HttpUrl, field_validator
 from app.services.generate import (
-    generate_answer,
+    answer_with_quotes,
     explain_text,
     translate_for_search,
     MissingAPIKeyError,
@@ -27,6 +28,7 @@ from app.services.generate import (
     LLMError,
 )
 from app.services.language import AUTO, LANGUAGES, languages_differ, normalize_language
+import json
 import uuid
 import re
 import os
@@ -181,7 +183,6 @@ async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(
     try:
         # In a thread, because OCR is slow and would stall every other request.
         pages = await run_in_threadpool(extract_pages, str(save_path))
-        text = "\n\n".join(page for page in pages if page.strip())
     except TooManyScannedPagesError:
         save_path.unlink(missing_ok=True)
         raise HTTPException(
@@ -193,8 +194,8 @@ async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(
         save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="COULD NOT READ THIS PDF")
 
-    chunks = chunk_text_by_tokens(text, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
-    if not text.strip():
+    chunks = chunk_pages(pages, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
+    if not chunks:
         save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN THIS DOCUMENT")
 
@@ -205,10 +206,14 @@ async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(
 
     ids = [f"{session_id}-chunk-{i}" for i in range(len(chunks))]
     metadatas = [
-        {"source": file.filename, "chunk_index": i, "session_id": session_id}
-        for i in range(len(chunks))
+        {
+            "source": file.filename, "chunk_index": i, "session_id": session_id,
+            "page": chunk["page"], "page_end": chunk["page_end"],
+            "page_offsets": json.dumps(chunk["page_offsets"]),
+        }
+        for i, chunk in enumerate(chunks)
     ]
-    collection.add(documents=chunks, ids=ids, metadatas=metadatas)
+    collection.add(documents=[chunk["text"] for chunk in chunks], ids=ids, metadatas=metadatas)
 
     save_session(
         session_id=session_id,
@@ -244,6 +249,7 @@ def chat(request: ChatRequest):
     )
 
     chunks = results["documents"][0] if results["documents"] else []
+    metadatas = results["metadatas"][0] if results.get("metadatas") else [{}] * len(chunks)
     if not chunks:
         logger.warning("no_chunks_found", session_id=request.session_id, question=request.question)
         raise HTTPException(status_code=404, detail="NO RELEVANT CHUNKS FOUND FOR THIS SESSION")
@@ -253,10 +259,9 @@ def chat(request: ChatRequest):
     history_text = ""
     for turn in history:
         history_text += f"{turn['role']}:{turn['content']}\n"
-    combined_context = chunks + [f"conversation so far:\n{history_text}"]
 
     try:
-        answer = generate_answer(request.question, combined_context, request.language)
+        answer, quotes = answer_with_quotes(request.question, chunks, request.language, history_text)
         logger.info("chat_response_generated", session_id=request.session_id, question_length=len(request.question))
     except MissingAPIKeyError as e:
         logger.error("llm_missing_api_key", session_id=request.session_id)
@@ -272,9 +277,10 @@ def chat(request: ChatRequest):
         raise HTTPException(status_code=502, detail=f"LLM error: {e}")
 
     history.append({"role": "user", "content": request.question})
-    history.append({"role": "assistant", "content": answer})
+    citations = check_quotes(quotes, chunks, metadatas)
+    history.append({"role": "assistant", "content": answer, "citations": citations})
     update_history(request.session_id, history)
-    return {"answer": answer, "sources": results["metadatas"][0] if results["metadatas"] else []}
+    return {"answer": answer, "sources": metadatas, "citations": citations}
 
 
 @app.get("/sessions")

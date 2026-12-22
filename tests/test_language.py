@@ -80,7 +80,7 @@ def chat():
              patch.object(main, "get_session", return_value=None), \
              patch.object(main, "update_history"), \
              patch.object(main, "translate_for_search", side_effect=translate) as translator, \
-             patch.object(main, "generate_answer", return_value="ok") as answer:
+             patch.object(main, "answer_with_quotes", return_value=("ok", [])) as answer:
             response = TestClient(main.app).post(
                 "/chat", json={"question": question, "session_id": "s", **body}
             )

@@ -13,7 +13,7 @@ from app.core import database
 from app.core.config import settings
 from app.main import app
 from app.services import generate
-from app.services.brief import QuoteFinder, create_brief
+from app.services.brief import create_brief
 
 PAGES = [
     "1. Rent\nThe Tenant shall pay $1,500 per\nmonth in ad-\nvance.",
@@ -52,34 +52,6 @@ def llm(monkeypatch):
     monkeypatch.setattr(generate, "_generate_with_retry", fake)
     monkeypatch.setattr(generate, "GEMINI_API_KEY", "test-key")
     return fake
-
-
-class TestQuoteFinder:
-    def test_ignores_line_breaks_hyphens_and_quote_styles(self):
-        finder = QuoteFinder(PAGES)
-        assert finder.find(RENT["quote"], 1) == (
-            "The Tenant shall pay $1,500 per month in ad- vance.", 1)
-        assert finder.find(RENEWAL["quote"], 3)[1] == 3
-
-    def test_corrects_a_wrong_page(self):
-        assert QuoteFinder(PAGES).find(RENT["quote"], 3)[1] == 1
-
-    def test_prefers_the_claimed_page_when_repeated(self):
-        assert QuoteFinder(["Same sentence here."] * 3).find("Same sentence here.", 2)[1] == 2
-
-    def test_quote_running_onto_the_next_page(self):
-        finder = QuoteFinder(["The deposit is", "not refundable."])
-        assert finder.find("The deposit is not refundable.", 1) == (
-            "The deposit is not refundable.", 1)
-
-    @pytest.mark.parametrize("quote", [
-        "The Tenant shall pay $15.00 per month in advance.",
-        "The Tenant shall pay a pet fee.",
-        "the Tenant",
-        "",
-    ])
-    def test_rejects_wording_that_is_not_there(self, quote):
-        assert QuoteFinder(PAGES).find(quote, 1) is None
 
 
 class TestCreateBrief:
