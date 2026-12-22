@@ -34,6 +34,12 @@ async def _init_db(conn: aiosqlite.Connection) -> None:
             history TEXT NOT NULL
         )
     """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS deadlines(
+            session_id TEXT PRIMARY KEY,
+            items TEXT NOT NULL
+        )
+    """)
     await conn.commit()
 
 
@@ -110,6 +116,7 @@ async def update_history(session_id: str, history: list) -> None:
 async def delete_session(session_id: str) -> bool:
     """Delete a session and return True if it existed."""
     async with db_transaction() as conn:
+        await conn.execute("DELETE FROM deadlines WHERE session_id = ?", (session_id,))
         cursor = await conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         return cursor.rowcount > 0
 
@@ -136,6 +143,12 @@ def init_db() -> None:
             status TEXT NOT NULL,  -- pending, ready or failed
             brief TEXT,
             error TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS deadlines(
+            session_id TEXT PRIMARY KEY,
+            items TEXT NOT NULL
         )
     """)
     conn.commit()
@@ -198,6 +211,7 @@ def update_history_sync(session_id: str, history: list) -> None:
 
 def delete_session_sync(session_id: str) -> bool:
     conn = sqlite3.connect(settings.db_path)
+    conn.execute("DELETE FROM deadlines WHERE session_id = ?", (session_id,))
     cursor = conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
     conn.execute("DELETE FROM briefs WHERE session_id = ?", (session_id,))
     conn.commit()
@@ -238,6 +252,17 @@ def finish_brief(session_id: str, brief: dict | None = None, error: str | None =
     conn.close()
 
 
+def save_deadlines_sync(session_id: str, items: list[dict]) -> None:
+    """Remember a document's deadlines, replacing any found earlier."""
+    conn = sqlite3.connect(settings.db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO deadlines (session_id, items) VALUES (?, ?)",
+        (session_id, json.dumps(items)),
+    )
+    conn.commit()
+    conn.close()
+
+
 def get_brief(session_id: str) -> dict:
     """The brief and its status, which is "none" if it was never requested."""
     conn = sqlite3.connect(settings.db_path)
@@ -260,3 +285,11 @@ def fail_interrupted_briefs() -> None:
     )
     conn.commit()
     conn.close()
+
+
+def get_deadlines_sync(session_id: str) -> list[dict] | None:
+    """The saved deadlines, or None if this document hasn't been searched yet."""
+    conn = sqlite3.connect(settings.db_path)
+    row = conn.execute("SELECT items FROM deadlines WHERE session_id = ?", (session_id,)).fetchone()
+    conn.close()
+    return json.loads(row[0]) if row else None
