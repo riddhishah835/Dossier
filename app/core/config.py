@@ -51,6 +51,13 @@ class Settings(BaseSettings):
     brief_max_chars: int = Field(default=600_000, alias="BRIEF_MAX_CHARS")
     brief_timeout: int = Field(default=180, alias="BRIEF_TIMEOUT")
 
+    # Private mode: answer with an Ollama model on this computer, never Gemini
+    private_mode: bool = Field(default=False, alias="PRIVATE_MODE")
+    local_llm_url: str = Field(default="http://localhost:11434", alias="LOCAL_LLM_URL")
+    local_llm_model: str = Field(default="gemma3:4b", alias="LOCAL_LLM_MODEL")
+    local_llm_context: int = Field(default=8192, alias="LOCAL_LLM_CONTEXT")  # tokens
+    local_llm_timeout: int = Field(default=300, alias="LOCAL_LLM_TIMEOUT")  # seconds
+
     # Chunking
     chunk_size: int = Field(default=512, alias="CHUNK_SIZE")
     chunk_overlap: int = Field(default=50, alias="CHUNK_OVERLAP")

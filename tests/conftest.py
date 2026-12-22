@@ -22,6 +22,7 @@ os.environ.update({
     "LOG_FORMAT": "console",
     "GEMINI_API_KEY": "test-key-for-testing",
     "DOSSIER_ACCESS_KEY": "",
+    "PRIVATE_MODE": "false",
 })
 
 

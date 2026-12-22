@@ -77,6 +77,31 @@ The backend only accepts connections from your own computer by default. To let
 other devices in, set both `API_HOST=0.0.0.0` and `DOSSIER_ACCESS_KEY` in `.env`.
 Everyone with the key can see every document, so share it only with people you trust.
 
+### Private mode
+
+By default, questions and the relevant parts of your document are sent to Google
+Gemini. In private mode a model on your own computer writes the answers instead.
+
+1. Install [Ollama](https://ollama.com/download) and start it.
+2. Download a model: `ollama pull gemma3:4b` (about 3.3 GB)
+3. Set `PRIVATE_MODE=true` in `.env` and restart the backend.
+
+`GET /health` reports whether private mode is on. If the local model isn't
+available you get an error; Dossier never falls back to Gemini. It also refuses
+Ollama's online (`cloud`) models and any `LOCAL_LLM_URL` on another machine.
+
+Expect slower and less accurate answers than Gemini's. Optional settings:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `LOCAL_LLM_MODEL` | `gemma3:4b` | Any downloaded Ollama model |
+| `LOCAL_LLM_CONTEXT` | `8192` | Tokens the model can read at once; raise it if long chats fail |
+| `LOCAL_LLM_TIMEOUT` | `300` | Seconds to wait for each answer |
+| `LOCAL_LLM_URL` | `http://localhost:11434` | Where Ollama listens on this computer |
+
+The first run still needs internet access to download the search model. Turning a
+web page into a PDF always contacts that website.
+
 ### Running the Application
 
 Start the backend server:

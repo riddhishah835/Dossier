@@ -130,7 +130,7 @@ def health_check():
         chroma_status = "healthy"
     except Exception:
         chroma_status = "unhealthy"
-    return {"status": "ok", "chromadb": chroma_status}
+    return {"status": "ok", "chromadb": chroma_status, "private_mode": settings.private_mode}
 
 
 @app.get("/languages")
@@ -222,7 +222,7 @@ async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest):
+def chat(request: ChatRequest):
     try:
         collection = client.get_collection(
             name=COLLECTION_NAME,
@@ -330,7 +330,7 @@ def delete_session_route(session_id: str):
 
 
 @app.post("/explain")
-async def explain(request: ExplainRequest):
+def explain(request: ExplainRequest):
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="NO TEXT PROVIDED")
 
