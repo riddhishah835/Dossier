@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import ComparePanel from './ComparePanel';
 import './App.css';
 
 interface Session {
@@ -48,6 +49,7 @@ export default function App() {
     }
   ]);
   
+  const [isComparing, setIsComparing] = useState<boolean>(false);
   const [accessKeyInput, setAccessKeyInput] = useState<string>('');
   const [needsAccessKey, setNeedsAccessKey] = useState<boolean>(false);
   const [queryInput, setQueryInput] = useState<string>('');
@@ -351,6 +353,13 @@ export default function App() {
             >
               {isSidebarOpen ? '◀ HIDE FILES' : '▶ CASE FILES'}
             </button>
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              onClick={() => setIsComparing(!isComparing)}
+            >
+              {isComparing ? '◀ BACK TO CHAT' : '⇄ COMPARE'}
+            </button>
             <div className="badge-redacted">TOP SECRET // EYES ONLY</div>
           </div>
           <div className="session-info">
@@ -363,7 +372,15 @@ export default function App() {
         </header>
 
         {/* Main Workspace */}
-        <main className="terminal-body">
+        {isComparing && (
+          <ComparePanel
+            sessions={sessions}
+            accept={ACCEPTED_EXTENSIONS.join(',')}
+            apiFetch={apiFetch}
+            onUploaded={fetchSessions}
+          />
+        )}
+        <main className="terminal-body" style={isComparing ? { display: 'none' } : undefined}>
           
           {/* Leftmost Panel: Prior Dossiers History */}
           <section className={`sidebar-panel ${isSidebarOpen ? '' : 'collapsed'}`}>

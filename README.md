@@ -9,6 +9,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 - **Smart Chunking**: Token-based and semantic chunking strategies
 - **Vector Embeddings**: Generate embeddings for semantic search
 - **RAG Pipeline**: Retrieval-Augmented Generation for Q&A
+- **Document Comparison**: See what changed between two documents, with the clause and page for each difference
 - **Web Interface**: React-based frontend for interaction
 - **Browser Extension**: Quick access via browser extension
 
@@ -100,6 +101,7 @@ pytest tests/
 - `GET /sessions` - List uploaded documents
 - `GET /sessions/{session_id}` - Get one document's chat history
 - `DELETE /sessions/{session_id}` - Delete a document, its file and its chat
+- `POST /compare` - Compare two uploaded documents (`session_id_a`, `session_id_b`)
 - `POST /explain` - Explain a piece of text
 - `POST /web-to-pdf` - Convert a web page to a PDF
 - `GET /health` - Health check

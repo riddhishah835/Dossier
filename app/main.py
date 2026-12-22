@@ -6,10 +6,11 @@ from fastapi import Depends, FastAPI
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import UploadFile, File, BackgroundTasks
-from app.services.pdf_utils import TooManyScannedPagesError, extract_text_from_pdf
+from app.services.pdf_utils import TooManyScannedPagesError, extract_pages, extract_text_from_pdf
 from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
 from app.services.chunking_tokens import chunk_text_by_tokens
+from app.services.compare import DocumentsTooLongError, compare_documents
 from app.services.embeddings import get_embedding_function
 from app.services.web_to_pdf import convert_webpage_to_pdf
 from pydantic import BaseModel, HttpUrl
@@ -70,6 +71,11 @@ class ChatRequest(BaseModel):
 
 class ExplainRequest(BaseModel):
     text: str
+
+
+class CompareRequest(BaseModel):
+    session_id_a: str
+    session_id_b: str
 
 
 class WebToPDFRequest(BaseModel):
@@ -275,6 +281,54 @@ async def explain(request: ExplainRequest):
         raise HTTPException(status_code=502, detail=f"LLM error: {e}")
 
     return {"answer": answer}
+
+
+def load_document_for_comparison(session_id: str) -> tuple[str, list[str]]:
+    """Return a session's filename and page texts."""
+    session_data = get_session(session_id)
+    if session_data is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    filename = session_data["filename"]
+
+    path = upload_path(session_id)
+    if not path.exists():
+        # Sessions from before PDFs were stored by session ID
+        raise HTTPException(status_code=409, detail=f"UPLOAD {filename} AGAIN TO COMPARE IT")
+    try:
+        pages = extract_pages(str(path))
+    except Exception as e:
+        logger.error("pdf_extraction_failed", error=repr(e), session_id=session_id)
+        raise HTTPException(status_code=400, detail=f"COULD NOT READ {filename}")
+    if not any(page.strip() for page in pages):
+        raise HTTPException(status_code=400, detail=f"NO READABLE TEXT FOUND IN {filename}")
+    return filename, pages
+
+
+# A plain function, so that OCR and the slow model call run outside the event loop
+@app.post("/compare")
+def compare(request: CompareRequest):
+    if request.session_id_a == request.session_id_b:
+        raise HTTPException(status_code=400, detail="CHOOSE TWO DIFFERENT DOCUMENTS")
+
+    filename_a, pages_a = load_document_for_comparison(request.session_id_a)
+    filename_b, pages_b = load_document_for_comparison(request.session_id_b)
+
+    try:
+        result = compare_documents(pages_a, pages_b)
+    except DocumentsTooLongError:
+        raise HTTPException(status_code=413, detail="THESE DOCUMENTS ARE TOO LONG TO COMPARE")
+    except MissingAPIKeyError:
+        raise HTTPException(status_code=503, detail="LLM service not configured")
+    except RateLimitError:
+        raise HTTPException(status_code=429, detail="LLM rate limit exceeded, please try again")
+    except QuotaExceededError:
+        raise HTTPException(status_code=503, detail="LLM quota exceeded")
+    except LLMError as e:
+        logger.error("comparison_failed", error=str(e))
+        raise HTTPException(status_code=502, detail=f"LLM error: {e}")
+
+    logger.info("documents_compared", differences=len(result["differences"]))
+    return {"filename_a": filename_a, "filename_b": filename_b, **result}
 
 
 @app.post("/web-to-pdf")
