@@ -22,6 +22,7 @@ os.environ.update({
     "LOG_FORMAT": "console",
     "GEMINI_API_KEY": "test-key-for-testing",
     "DOSSIER_ACCESS_KEY": "",
+    "PRIVATE_MODE": "false",
 })
 
 
@@ -29,6 +30,17 @@ os.environ.update({
 def _remove_temp_dir():
     yield
     shutil.rmtree(_TMP, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_briefs(monkeypatch):
+    """Uploading starts a brief, which must not call the real model."""
+    from app.services import brief, generate
+
+    def offline(pages):
+        raise generate.LLMError("offline in tests")
+
+    monkeypatch.setattr(brief, "create_brief", offline)
 
 
 @pytest.fixture(scope="session")

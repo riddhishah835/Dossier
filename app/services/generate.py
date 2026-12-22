@@ -1,14 +1,20 @@
 """
 generate.py
 
-Generation half of RAG - calls Google Gemini LLM with proper error handling.
+Generation half of RAG - calls Google Gemini, or a local model in private mode.
+
+Every prompt must go through _create_client() and _generate_with_retry(), which
+is what keeps document text on this computer in private mode.
 """
 
 import os
 from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
+from app.core.config import settings
 from app.core.logging_config import get_logger
 from app.services.language import AUTO, answer_language_rule
+from app.services.local_llm import LocalClient, LocalLLMError
 
 logger = get_logger(__name__)
 
@@ -48,8 +54,13 @@ def _validate_api_key() -> str:
     return GEMINI_API_KEY
 
 
-def _create_client() -> genai.Client:
-    """Create and return a configured Gemini client."""
+def _create_client() -> genai.Client | LocalClient:
+    """Create the configured client: local in private mode, otherwise Gemini."""
+    if settings.private_mode:
+        try:
+            return LocalClient()
+        except LocalLLMError as e:
+            raise LLMError(str(e)) from e
     _validate_api_key()
     return genai.Client(api_key=GEMINI_API_KEY)
 
@@ -79,8 +90,28 @@ def _handle_genai_error(e: Exception) -> LLMError:
     return LLMError(f"Unexpected error: {e}")
 
 
-def _generate_with_retry(client: genai.Client, prompt: str, model: str = DEFAULT_MODEL) -> str:
-    """Generate content with retry logic for transient errors."""
+def _generate_with_retry(
+    client: genai.Client | LocalClient,
+    prompt: str,
+    model: str = DEFAULT_MODEL,
+    config: genai_types.GenerateContentConfig | None = None,
+) -> str:
+    """
+    Generate content, retrying transient Gemini errors.
+
+    A local client uses its own configured model and is not retried. From a
+    Gemini config it takes only the response schema, so JSON replies still parse.
+    """
+    if isinstance(client, LocalClient):
+        schema = getattr(config, "response_schema", None)
+        if schema is not None and hasattr(schema, "model_json_schema"):
+            schema = schema.model_json_schema()
+        try:
+            return client.generate(prompt, json_schema=schema)
+        except LocalLLMError as e:
+            logger.warning("Local LLM call failed: %s", e)
+            raise LLMError(str(e)) from e
+
     last_error = None
 
     for attempt in range(MAX_RETRIES):
@@ -88,6 +119,7 @@ def _generate_with_retry(client: genai.Client, prompt: str, model: str = DEFAULT
             response = client.models.generate_content(
                 model=model,
                 contents=prompt,
+                config=config,
             )
             if response.text:
                 return response.text

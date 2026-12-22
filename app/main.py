@@ -9,8 +9,11 @@ from fastapi import UploadFile, File, BackgroundTasks
 from app.services.pdf_utils import TooManyScannedPagesError, extract_pages, extract_text_from_pdf
 from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
+from app.services.brief import write_brief
 from app.services.chunking_tokens import chunk_text_by_tokens
+from app.services.calendar_export import build_calendar
 from app.services.compare import DocumentsTooLongError, compare_documents
+from app.services.deadlines import DocumentTooLongError, extract_deadlines
 from app.services.embeddings import get_embedding_function
 from app.services.web_to_pdf import convert_webpage_to_pdf
 from pydantic import BaseModel, HttpUrl, field_validator
@@ -29,7 +32,7 @@ import re
 import os
 from pathlib import Path
 import requests
-from fastapi import HTTPException
+from fastapi import HTTPException, Query, Response
 from datetime import datetime, timezone
 from app.core.database import (
     init_db,
@@ -39,6 +42,11 @@ from app.core.database import (
     update_history_sync as update_history,
     close_db,
     delete_session_sync,
+    fail_interrupted_briefs,
+    get_brief,
+    start_brief,
+    get_deadlines_sync,
+    save_deadlines_sync,
 )
 from app.core.config import settings, get_cors_origins
 from app.core.logging_config import get_logger
@@ -98,6 +106,7 @@ class WebToPDFRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    fail_interrupted_briefs()
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
     await close_db()
@@ -125,7 +134,7 @@ def health_check():
         chroma_status = "healthy"
     except Exception:
         chroma_status = "unhealthy"
-    return {"status": "ok", "chromadb": chroma_status}
+    return {"status": "ok", "chromadb": chroma_status, "private_mode": settings.private_mode}
 
 
 @app.get("/languages")
@@ -151,7 +160,7 @@ def build_search_query(collection, question: str, session_id: str) -> str:
 
 
 @app.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)):
+async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     filename = file.filename.lower()
     if not filename.endswith((".pdf", *IMAGE_EXTENSIONS)):
         raise HTTPException(status_code=400, detail="ONLY PDF FILES AND PHOTOS ARE ACCEPTED")
@@ -171,7 +180,8 @@ async def upload_pdf(file: UploadFile = File(...)):
 
     try:
         # In a thread, because OCR is slow and would stall every other request.
-        text = await run_in_threadpool(extract_text_from_pdf, str(save_path))
+        pages = await run_in_threadpool(extract_pages, str(save_path))
+        text = "\n\n".join(page for page in pages if page.strip())
     except TooManyScannedPagesError:
         save_path.unlink(missing_ok=True)
         raise HTTPException(
@@ -207,12 +217,16 @@ async def upload_pdf(file: UploadFile = File(...)):
         uploaded_at=datetime.now(timezone.utc).isoformat(),
     )
 
+    # Written after the response is sent, so the upload doesn't wait for it
+    start_brief(session_id)
+    background_tasks.add_task(write_brief, session_id, lambda: pages)
+
     logger.info("pdf_uploaded", session_id=session_id, filename=file.filename, chunks=len(chunks))
     return {"filename": file.filename, "chunk_count": len(chunks), "session_id": session_id}
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest):
+def chat(request: ChatRequest):
     try:
         collection = client.get_collection(
             name=COLLECTION_NAME,
@@ -280,6 +294,27 @@ def get_session_route(session_id: str):
     }
 
 
+@app.get("/sessions/{session_id}/brief")
+def get_brief_route(session_id: str):
+    if get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    return get_brief(session_id)
+
+
+@app.post("/sessions/{session_id}/brief", status_code=202)
+def create_brief_route(session_id: str, background_tasks: BackgroundTasks):
+    """Write the brief again, or for the first time for older documents."""
+    if get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    path = upload_path(session_id)
+    if not path.exists():
+        # Sessions from before PDFs were stored by session ID
+        raise HTTPException(status_code=409, detail="UPLOAD THIS DOCUMENT AGAIN TO GET A BRIEF")
+    if start_brief(session_id):
+        background_tasks.add_task(write_brief, session_id, lambda: extract_pages(str(path)))
+    return get_brief(session_id)
+
+
 @app.delete("/sessions/{session_id}")
 def delete_session_route(session_id: str):
     deleted = delete_session_sync(session_id)
@@ -299,7 +334,7 @@ def delete_session_route(session_id: str):
 
 
 @app.post("/explain")
-async def explain(request: ExplainRequest):
+def explain(request: ExplainRequest):
     if not request.text.strip():
         raise HTTPException(status_code=400, detail="NO TEXT PROVIDED")
 
@@ -363,6 +398,63 @@ def compare(request: CompareRequest):
 
     logger.info("documents_compared", differences=len(result["differences"]))
     return {"filename_a": filename_a, "filename_b": filename_b, **result}
+
+
+# A plain function, so that OCR and the slow model call run outside the event loop
+@app.post("/sessions/{session_id}/deadlines")
+def find_deadlines(session_id: str, refresh: bool = False):
+    """Return a document's deadlines, searching for them the first time."""
+    session_data = get_session(session_id)
+    if session_data is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+
+    deadlines = None if refresh else get_deadlines_sync(session_id)
+    if deadlines is None:
+        path = upload_path(session_id)
+        if not path.exists():
+            # Sessions from before PDFs were stored by session ID
+            raise HTTPException(status_code=409, detail="UPLOAD THIS DOCUMENT AGAIN TO FIND ITS DEADLINES")
+        try:
+            pages = extract_pages(str(path))
+        except Exception as e:
+            logger.error("pdf_extraction_failed", error=repr(e), session_id=session_id)
+            raise HTTPException(status_code=400, detail="COULD NOT READ THIS DOCUMENT")
+
+        try:
+            deadlines = extract_deadlines(session_id, pages)
+        except DocumentTooLongError:
+            raise HTTPException(status_code=413, detail="THIS DOCUMENT IS TOO LONG TO SEARCH FOR DEADLINES")
+        except MissingAPIKeyError:
+            raise HTTPException(status_code=503, detail="LLM service not configured")
+        except RateLimitError:
+            raise HTTPException(status_code=429, detail="LLM rate limit exceeded, please try again")
+        except QuotaExceededError:
+            raise HTTPException(status_code=503, detail="LLM quota exceeded")
+        except LLMError as e:
+            logger.error("deadline_search_failed", session_id=session_id, error=str(e))
+            raise HTTPException(status_code=502, detail=f"LLM error: {e}")
+        save_deadlines_sync(session_id, deadlines)
+        logger.info("deadlines_found", session_id=session_id, count=len(deadlines))
+
+    return {"filename": session_data["filename"], "deadlines": deadlines}
+
+
+@app.get("/sessions/{session_id}/deadlines.ics")
+def export_deadlines(session_id: str, ids: list[str] | None = Query(default=None)):
+    """Download saved deadlines as a calendar file: the chosen ones, or all with a date."""
+    session_data = get_session(session_id)
+    deadlines = get_deadlines_sync(session_id)
+    if session_data is None or deadlines is None:
+        raise HTTPException(status_code=404, detail="NO DEADLINES SAVED FOR THIS SESSION")
+
+    chosen = [d for d in deadlines if d["date"] and (ids is None or d["id"] in ids)]
+    if not chosen:
+        raise HTTPException(status_code=400, detail="NO DATED DEADLINES TO EXPORT")
+    return Response(
+        content=build_calendar(chosen, session_data["filename"]),
+        media_type="text/calendar",
+        headers={"Content-Disposition": 'attachment; filename="deadlines.ics"'},
+    )
 
 
 @app.post("/web-to-pdf")
