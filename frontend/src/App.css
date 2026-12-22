@@ -487,6 +487,23 @@ body {
     text-shadow: none;
 }
 
+.language-select {
+    background-color: var(--bg);
+    border: 1px solid var(--primary);
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 4px;
+    max-width: 130px;
+}
+
+/* Forced capitals change words in some languages, and letter spacing breaks joined scripts such as Arabic */
+.log-row.analyst .message-text,
+.language-select option {
+    text-transform: none;
+    letter-spacing: normal;
+}
+
 #transmit-btn:disabled {
     border-color: var(--primary-dim);
     color: var(--primary-dim);

@@ -13,15 +13,17 @@ from app.services.chunking_tokens import chunk_text_by_tokens
 from app.services.compare import DocumentsTooLongError, compare_documents
 from app.services.embeddings import get_embedding_function
 from app.services.web_to_pdf import convert_webpage_to_pdf
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, HttpUrl, field_validator
 from app.services.generate import (
     generate_answer,
     explain_text,
+    translate_for_search,
     MissingAPIKeyError,
     RateLimitError,
     QuotaExceededError,
     LLMError,
 )
+from app.services.language import AUTO, LANGUAGES, languages_differ, normalize_language
 import uuid
 import re
 import os
@@ -64,12 +66,22 @@ def upload_path(session_id: str) -> Path:
     return Path(settings.upload_dir) / f"{session_id}.pdf"
 
 
-class ChatRequest(BaseModel):
+class LanguageChoice(BaseModel):
+    """Shared by requests whose answer can come back in a chosen language."""
+    language: str = AUTO
+
+    @field_validator("language")
+    @classmethod
+    def _supported_language(cls, value: str) -> str:
+        return normalize_language(value)
+
+
+class ChatRequest(LanguageChoice):
     question: str
     session_id: str
 
 
-class ExplainRequest(BaseModel):
+class ExplainRequest(LanguageChoice):
     text: str
 
 
@@ -114,6 +126,28 @@ def health_check():
     except Exception:
         chroma_status = "unhealthy"
     return {"status": "ok", "chromadb": chroma_status}
+
+
+@app.get("/languages")
+def get_languages():
+    return {
+        "languages": [
+            {"code": code, "name": name, "native_name": native_name}
+            for code, (name, native_name) in LANGUAGES.items()
+        ]
+    }
+
+
+def build_search_query(collection, question: str, session_id: str) -> str:
+    """The question in the document's language, or as asked if that is not possible."""
+    sample = collection.get(where={"session_id": session_id}, limit=1)["documents"]
+    if not sample or not languages_differ(question, sample[0]):
+        return question
+    try:
+        return translate_for_search(question, sample[0][:1000])
+    except LLMError as e:
+        logger.warning("query_translation_failed", session_id=session_id, error=str(e))
+        return question
 
 
 @app.post("/upload")
@@ -190,7 +224,7 @@ async def chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="NO DOCUMENT LOADED FOR THIS SESSION")
 
     results = collection.query(
-        query_texts=[request.question],
+        query_texts=[build_search_query(collection, request.question, request.session_id)],
         n_results=settings.default_n_results,
         where={"session_id": request.session_id},
     )
@@ -208,7 +242,7 @@ async def chat(request: ChatRequest):
     combined_context = chunks + [f"conversation so far:\n{history_text}"]
 
     try:
-        answer = generate_answer(request.question, combined_context)
+        answer = generate_answer(request.question, combined_context, request.language)
         logger.info("chat_response_generated", session_id=request.session_id, question_length=len(request.question))
     except MissingAPIKeyError as e:
         logger.error("llm_missing_api_key", session_id=request.session_id)
@@ -270,7 +304,7 @@ async def explain(request: ExplainRequest):
         raise HTTPException(status_code=400, detail="NO TEXT PROVIDED")
 
     try:
-        answer = explain_text(request.text)
+        answer = explain_text(request.text, request.language)
     except MissingAPIKeyError as e:
         raise HTTPException(status_code=503, detail="LLM service not configured")
     except RateLimitError as e:

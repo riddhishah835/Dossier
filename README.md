@@ -10,6 +10,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 - **Vector Embeddings**: Generate embeddings for semantic search
 - **RAG Pipeline**: Retrieval-Augmented Generation for Q&A
 - **Document Comparison**: See what changed between two documents, with the clause and page for each difference
+- **Answers in Your Language**: Pick a language, or let Dossier reply in the language of your question, even when the document is in another
 - **Web Interface**: React-based frontend for interaction
 - **Browser Extension**: Quick access via browser extension
 

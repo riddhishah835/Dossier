@@ -2,20 +2,37 @@
 let BACKEND_URL = "http://localhost:8000";
 let ACCESS_KEY = "";
 
-chrome.storage.sync.get(["backendUrl"], (data) => {
-  if (data.backendUrl) {
-    BACKEND_URL = data.backendUrl;
-    document.getElementById("backendUrlInput").value = data.backendUrl;
-  }
-});
+const languageSelect = document.getElementById("languageSelect");
 
-// The key stays in local storage so it isn't synced to other devices.
-chrome.storage.local.get(["accessKey"], (data) => {
-  if (data.accessKey) {
-    ACCESS_KEY = data.accessKey;
-    document.getElementById("accessKeyInput").value = data.accessKey;
+async function loadSettings() {
+  const synced = await chrome.storage.sync.get(["backendUrl"]);
+  if (synced.backendUrl) {
+    BACKEND_URL = synced.backendUrl;
+    document.getElementById("backendUrlInput").value = synced.backendUrl;
   }
-});
+
+  // The key stays in local storage so it isn't synced to other devices.
+  const local = await chrome.storage.local.get(["accessKey"]);
+  if (local.accessKey) {
+    ACCESS_KEY = local.accessKey;
+    document.getElementById("accessKeyInput").value = local.accessKey;
+  }
+
+  await loadLanguages();
+}
+
+// If the backend can't be reached the selector keeps its one "auto" option.
+async function loadLanguages() {
+  try {
+    const { languages } = await callBackend("/languages", {});
+    const options = languages.map(({ code, native_name }) => new Option(native_name, code));
+    languageSelect.replaceChildren(new Option("Auto language", "auto"), ...options);
+    const { language } = await chrome.storage.sync.get(["language"]);
+    languageSelect.value = languages.some(({ code }) => code === language) ? language : "auto";
+  } catch (err) {
+    console.warn("Could not load languages", err);
+  }
+}
 
 // Call the backend, and turn error responses into errors with their message.
 async function callBackend(path, options) {
@@ -35,6 +52,19 @@ async function callBackend(path, options) {
     );
   }
   return data;
+}
+
+languageSelect.addEventListener("change", () => {
+  chrome.storage.sync.set({ language: languageSelect.value });
+});
+
+// A question shows which language the reader wants, but a selected passage only
+// shows the page's language. So for passages "auto" means the browser's language.
+function explainLanguage() {
+  if (languageSelect.value !== "auto") return languageSelect.value;
+  const offered = [...languageSelect.options].map((option) => option.value);
+  const supported = offered.includes(navigator.language.split("-")[0].toLowerCase());
+  return supported ? navigator.language : "auto";
 }
 
 // Load any previously saved session for this popup session.
@@ -96,6 +126,7 @@ document.getElementById("askBtn").addEventListener("click", () => {
         body: JSON.stringify({
           question: question,
           session_id: data.dossierSessionId,
+          language: languageSelect.value,
         }),
       });
       chatLog.innerText += `Assistant: ${result.answer}\n`;
@@ -143,7 +174,7 @@ document.getElementById("explainBtn").addEventListener("click", () => {
   callBackend("/explain", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: text }),
+    body: JSON.stringify({ text: text, language: explainLanguage() }),
   })
     .then((data) => {
       document.getElementById("answer").innerText = data.answer;
@@ -162,4 +193,7 @@ document.getElementById("saveSettings").addEventListener("click", async () => {
   await chrome.storage.sync.set({ backendUrl: url });
   await chrome.storage.local.set({ accessKey: ACCESS_KEY });
   document.getElementById("settingsStatus").innerText = "SAVED";
+  await loadLanguages();
 });
+
+loadSettings();

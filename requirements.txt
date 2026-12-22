@@ -8,6 +8,7 @@ uvicorn
 python-multipart
 python-dotenv
 tiktoken
+langdetect
 structlog
 pydantic-settings
 httpx

@@ -15,6 +15,13 @@ interface Message {
   timestamp?: string;
 }
 
+interface Language {
+  code: string;
+  native_name: string;
+}
+
+const LANGUAGE_KEY = 'dossierLanguage';
+
 // Chrome extension always talks to the local FastAPI backend on port 8000
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -56,6 +63,10 @@ export default function App() {
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isTransmitting, setIsTransmitting] = useState<boolean>(false);
   
+  // Answer language: 'auto' replies in the language of the question
+  const [languages, setLanguages] = useState<Language[]>([]);
+  const [language, setLanguage] = useState<string>(() => localStorage.getItem(LANGUAGE_KEY) || 'auto');
+
   // Typewriter state variables
   const [typedText, setTypedText] = useState<string>('');
   const [isTypingText, setIsTypingText] = useState<boolean>(false);
@@ -73,6 +84,7 @@ export default function App() {
   // Effect: Fetch sessions on load
   useEffect(() => {
     fetchSessions();
+    fetchLanguages();
     
     // Remove boot glitch after 800ms
     const container = document.getElementById('terminal-container');
@@ -123,6 +135,26 @@ export default function App() {
     localStorage.setItem(ACCESS_KEY_STORAGE, accessKeyInput.trim());
     setAccessKeyInput('');
     await fetchSessions();
+    await fetchLanguages();
+  };
+
+  // Without the list the selector still offers AUTO, so a failure needs no message
+  const fetchLanguages = async () => {
+    try {
+      const res = await apiFetch('/languages');
+      if (!res.ok) return;
+      const available: Language[] = (await res.json()).languages;
+      setLanguages(available);
+      // Drop a saved choice that the backend no longer offers
+      setLanguage(current => available.some(l => l.code === current) ? current : 'auto');
+    } catch {
+      // Backend unreachable: fetchSessions already reports it
+    }
+  };
+
+  const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setLanguage(e.target.value);
+    localStorage.setItem(LANGUAGE_KEY, e.target.value);
   };
 
   // Append system message helper
@@ -280,7 +312,8 @@ export default function App() {
         },
         body: JSON.stringify({
           question: query,
-          session_id: activeSessionId
+          session_id: activeSessionId,
+          language
         })
       });
 
@@ -501,7 +534,7 @@ export default function App() {
                   <div key={index} className={`log-row ${rowClass}`}>
                     <span className="timestamp">[{msg.timestamp || '00:00:00'}]</span>
                     <span className="role-label">{roleLabel}:</span>
-                    <span>{msg.content}</span>
+                    <span className="message-text" dir="auto">{msg.content}</span>
                   </div>
                 );
               })}
@@ -520,7 +553,7 @@ export default function App() {
                 <div className="log-row analyst">
                   <span className="timestamp">[{getFormattedTime()}]</span>
                   <span className="role-label">[ANALYST]:</span>
-                  <span>{typedText}</span>
+                  <span className="message-text" dir="auto">{typedText}</span>
                   <span className="blinking-cursor">▋</span>
                 </div>
               )}
@@ -539,6 +572,18 @@ export default function App() {
                 disabled={isTransmitting || isTypingText}
               />
               <span className="blinking-cursor">▋</span>
+              <select
+                className="language-select"
+                aria-label="Answer language"
+                title="Answer language"
+                value={language}
+                onChange={handleLanguageChange}
+              >
+                <option value="auto">AUTO LANGUAGE</option>
+                {languages.map((l) => (
+                  <option key={l.code} value={l.code}>{l.native_name}</option>
+                ))}
+              </select>
               <button 
                 type="submit" 
                 id="transmit-btn"

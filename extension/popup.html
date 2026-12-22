@@ -34,6 +34,14 @@
       margin-bottom: 8px;
       box-sizing: border-box;
     }
+    select {
+      background: #000;
+      color: #00ff41;
+      border: 1px solid #00ff41;
+      width: 100%;
+      padding: 6px;
+      margin-bottom: 8px;
+    }
     #answer {
       margin-top: 8px;
       white-space: pre-wrap;
@@ -62,6 +70,9 @@
   </style>
 </head>
 <body>
+  <select id="languageSelect" aria-label="Answer language">
+    <option value="auto">Auto language</option>
+  </select>
   <div id="pdfStatus">NO DOCUMENT LOADED</div>
   <input type="file" id="pdfInput" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.tif,.tiff" />
   <div id="chatLog"></div>
@@ -72,7 +83,7 @@
 
   <div id="selectedText">No text selected.</div>
   <button id="explainBtn">EXPLAIN SELECTED TEXT</button>
-  <div id="answer"></div>
+  <div id="answer" dir="auto"></div>
 
   <div class="settings-section">
     <label>Backend URL:</label>
