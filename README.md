@@ -12,6 +12,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 - **Document Comparison**: See what changed between two documents, with the clause and page for each difference
 - **Answers in Your Language**: Pick a language, or let Dossier reply in the language of your question, even when the document is in another
 - **Contract Brief**: One page on what you pay, what you must do, how to cancel and the penalties, plus red flags, each with the exact wording and page
+- **Deadlines**: Find renewals, notice periods and payment dates, and export them to your calendar
 - **Web Interface**: React-based frontend for interaction
 - **Browser Extension**: Quick access via browser extension
 
@@ -131,6 +132,8 @@ pytest tests/
 - `POST /sessions/{session_id}/brief` - Write the brief again
 - `DELETE /sessions/{session_id}` - Delete a document, its file and its chat
 - `POST /compare` - Compare two uploaded documents (`session_id_a`, `session_id_b`)
+- `POST /sessions/{session_id}/deadlines` - Find a document's deadlines (add `?refresh=true` to search again)
+- `GET /sessions/{session_id}/deadlines.ics` - Download them as a calendar file (repeat `ids` to choose some)
 - `POST /explain` - Explain a piece of text
 - `POST /web-to-pdf` - Convert a web page to a PDF
 - `GET /health` - Health check
