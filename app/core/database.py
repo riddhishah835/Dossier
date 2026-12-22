@@ -130,6 +130,14 @@ def init_db() -> None:
             history TEXT NOT NULL
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS briefs(
+            session_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,  -- pending, ready or failed
+            brief TEXT,
+            error TEXT
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -191,7 +199,64 @@ def update_history_sync(session_id: str, history: list) -> None:
 def delete_session_sync(session_id: str) -> bool:
     conn = sqlite3.connect(settings.db_path)
     cursor = conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+    conn.execute("DELETE FROM briefs WHERE session_id = ?", (session_id,))
     conn.commit()
     deleted = cursor.rowcount > 0
     conn.close()
     return deleted
+
+
+def start_brief(session_id: str) -> bool:
+    """Mark a brief as being written. False if one is already on its way."""
+    conn = sqlite3.connect(settings.db_path)
+    cursor = conn.execute(
+        """INSERT INTO briefs (session_id, status) VALUES (?, 'pending')
+           ON CONFLICT(session_id) DO UPDATE
+           SET status = 'pending', brief = NULL, error = NULL
+           WHERE status != 'pending'""",
+        (session_id,),
+    )
+    conn.commit()
+    started = cursor.rowcount > 0
+    conn.close()
+    return started
+
+
+def finish_brief(session_id: str, brief: dict | None = None, error: str | None = None) -> None:
+    """Store the result. Does nothing if the document was deleted meanwhile."""
+    conn = sqlite3.connect(settings.db_path)
+    conn.execute(
+        "UPDATE briefs SET status = ?, brief = ?, error = ? WHERE session_id = ?",
+        (
+            "failed" if brief is None else "ready",
+            None if brief is None else json.dumps(brief),
+            error,
+            session_id,
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_brief(session_id: str) -> dict:
+    """The brief and its status, which is "none" if it was never requested."""
+    conn = sqlite3.connect(settings.db_path)
+    row = conn.execute(
+        "SELECT status, brief, error FROM briefs WHERE session_id = ?", (session_id,)
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return {"status": "none", "brief": None, "error": None}
+    status, brief, error = row
+    return {"status": status, "brief": json.loads(brief) if brief else None, "error": error}
+
+
+def fail_interrupted_briefs() -> None:
+    """At startup nothing is running, so a pending brief will never finish."""
+    conn = sqlite3.connect(settings.db_path)
+    conn.execute(
+        "UPDATE briefs SET status = 'failed', error = ? WHERE status = 'pending'",
+        ("Dossier was restarted before the brief was finished. Try again.",),
+    )
+    conn.commit()
+    conn.close()

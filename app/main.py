@@ -9,6 +9,7 @@ from fastapi import UploadFile, File, BackgroundTasks
 from app.services.pdf_utils import TooManyScannedPagesError, extract_pages, extract_text_from_pdf
 from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
+from app.services.brief import write_brief
 from app.services.chunking_tokens import chunk_text_by_tokens
 from app.services.compare import DocumentsTooLongError, compare_documents
 from app.services.embeddings import get_embedding_function
@@ -39,6 +40,9 @@ from app.core.database import (
     update_history_sync as update_history,
     close_db,
     delete_session_sync,
+    fail_interrupted_briefs,
+    get_brief,
+    start_brief,
 )
 from app.core.config import settings, get_cors_origins
 from app.core.logging_config import get_logger
@@ -98,6 +102,7 @@ class WebToPDFRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    fail_interrupted_briefs()
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
     await close_db()
@@ -151,7 +156,7 @@ def build_search_query(collection, question: str, session_id: str) -> str:
 
 
 @app.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)):
+async def upload_pdf(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     filename = file.filename.lower()
     if not filename.endswith((".pdf", *IMAGE_EXTENSIONS)):
         raise HTTPException(status_code=400, detail="ONLY PDF FILES AND PHOTOS ARE ACCEPTED")
@@ -171,7 +176,8 @@ async def upload_pdf(file: UploadFile = File(...)):
 
     try:
         # In a thread, because OCR is slow and would stall every other request.
-        text = await run_in_threadpool(extract_text_from_pdf, str(save_path))
+        pages = await run_in_threadpool(extract_pages, str(save_path))
+        text = "\n\n".join(page for page in pages if page.strip())
     except TooManyScannedPagesError:
         save_path.unlink(missing_ok=True)
         raise HTTPException(
@@ -206,6 +212,10 @@ async def upload_pdf(file: UploadFile = File(...)):
         chunk_count=len(chunks),
         uploaded_at=datetime.now(timezone.utc).isoformat(),
     )
+
+    # Written after the response is sent, so the upload doesn't wait for it
+    start_brief(session_id)
+    background_tasks.add_task(write_brief, session_id, lambda: pages)
 
     logger.info("pdf_uploaded", session_id=session_id, filename=file.filename, chunks=len(chunks))
     return {"filename": file.filename, "chunk_count": len(chunks), "session_id": session_id}
@@ -278,6 +288,27 @@ def get_session_route(session_id: str):
         "history": session_data["history"],
         "chunk_count": session_data["chunk_count"],
     }
+
+
+@app.get("/sessions/{session_id}/brief")
+def get_brief_route(session_id: str):
+    if get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    return get_brief(session_id)
+
+
+@app.post("/sessions/{session_id}/brief", status_code=202)
+def create_brief_route(session_id: str, background_tasks: BackgroundTasks):
+    """Write the brief again, or for the first time for older documents."""
+    if get_session(session_id) is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    path = upload_path(session_id)
+    if not path.exists():
+        # Sessions from before PDFs were stored by session ID
+        raise HTTPException(status_code=409, detail="UPLOAD THIS DOCUMENT AGAIN TO GET A BRIEF")
+    if start_brief(session_id):
+        background_tasks.add_task(write_brief, session_id, lambda: extract_pages(str(path)))
+    return get_brief(session_id)
 
 
 @app.delete("/sessions/{session_id}")

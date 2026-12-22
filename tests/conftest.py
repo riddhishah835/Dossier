@@ -31,6 +31,17 @@ def _remove_temp_dir():
     shutil.rmtree(_TMP, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_briefs(monkeypatch):
+    """Uploading starts a brief, which must not call the real model."""
+    from app.services import brief, generate
+
+    def offline(pages):
+        raise generate.LLMError("offline in tests")
+
+    monkeypatch.setattr(brief, "create_brief", offline)
+
+
 @pytest.fixture(scope="session")
 def test_db_path():
     """Provide a test database path."""

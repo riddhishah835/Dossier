@@ -11,6 +11,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 - **RAG Pipeline**: Retrieval-Augmented Generation for Q&A
 - **Document Comparison**: See what changed between two documents, with the clause and page for each difference
 - **Answers in Your Language**: Pick a language, or let Dossier reply in the language of your question, even when the document is in another
+- **Contract Brief**: One page on what you pay, what you must do, how to cancel and the penalties, plus red flags, each with the exact wording and page
 - **Web Interface**: React-based frontend for interaction
 - **Browser Extension**: Quick access via browser extension
 
@@ -101,6 +102,8 @@ pytest tests/
 - `POST /chat` - Ask a question about an uploaded PDF
 - `GET /sessions` - List uploaded documents
 - `GET /sessions/{session_id}` - Get one document's chat history
+- `GET /sessions/{session_id}/brief` - Get the contract brief and red flags; `status` is `none`, `pending`, `ready` or `failed`
+- `POST /sessions/{session_id}/brief` - Write the brief again
 - `DELETE /sessions/{session_id}` - Delete a document, its file and its chat
 - `POST /compare` - Compare two uploaded documents (`session_id_a`, `session_id_b`)
 - `POST /explain` - Explain a piece of text

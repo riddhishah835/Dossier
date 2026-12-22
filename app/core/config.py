@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=3, alias="LLM_MAX_RETRIES")
     llm_timeout: int = Field(default=60, alias="LLM_TIMEOUT")
 
+    # Contract brief
+    brief_max_chars: int = Field(default=600_000, alias="BRIEF_MAX_CHARS")
+    brief_timeout: int = Field(default=180, alias="BRIEF_TIMEOUT")
+
     # Chunking
     chunk_size: int = Field(default=512, alias="CHUNK_SIZE")
     chunk_overlap: int = Field(default=50, alias="CHUNK_OVERLAP")

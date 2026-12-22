@@ -7,6 +7,7 @@ Generation half of RAG - calls Google Gemini LLM with proper error handling.
 import os
 from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types as genai_types
 from app.core.logging_config import get_logger
 from app.services.language import AUTO, answer_language_rule
 
@@ -79,7 +80,12 @@ def _handle_genai_error(e: Exception) -> LLMError:
     return LLMError(f"Unexpected error: {e}")
 
 
-def _generate_with_retry(client: genai.Client, prompt: str, model: str = DEFAULT_MODEL) -> str:
+def _generate_with_retry(
+    client: genai.Client,
+    prompt: str,
+    model: str = DEFAULT_MODEL,
+    config: genai_types.GenerateContentConfig | None = None,
+) -> str:
     """Generate content with retry logic for transient errors."""
     last_error = None
 
@@ -88,6 +94,7 @@ def _generate_with_retry(client: genai.Client, prompt: str, model: str = DEFAULT
             response = client.models.generate_content(
                 model=model,
                 contents=prompt,
+                config=config,
             )
             if response.text:
                 return response.text

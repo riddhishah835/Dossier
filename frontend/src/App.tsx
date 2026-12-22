@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ComparePanel from './ComparePanel';
+import BriefPanel from './BriefPanel';
 import './App.css';
 
 interface Session {
@@ -57,6 +58,7 @@ export default function App() {
   ]);
   
   const [isComparing, setIsComparing] = useState<boolean>(false);
+  const [view, setView] = useState<'chat' | 'brief'>('chat');
   const [accessKeyInput, setAccessKeyInput] = useState<string>('');
   const [needsAccessKey, setNeedsAccessKey] = useState<boolean>(false);
   const [queryInput, setQueryInput] = useState<string>('');
@@ -219,6 +221,7 @@ export default function App() {
       setActiveFilename(data.filename);
       setActiveChunkCount(data.chunk_count);
       setIsUploading(false);
+      setView('brief');
       
       // Start a clean conversation for this document
       setHistory([
@@ -515,6 +518,22 @@ export default function App() {
 
           {/* Right Panel: Terminal Log & Interrogation Screen */}
           <section className="chat-panel">
+            <div className="view-tabs">
+              <button type="button" aria-pressed={view === 'chat'} onClick={() => setView('chat')}>
+                {view === 'chat' ? 'CHAT' : '◀ UPLOAD AND CHAT'}
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === 'brief'}
+                disabled={!activeSessionId}
+                onClick={() => setView('brief')}
+              >
+                BRIEF AND RED FLAGS
+              </button>
+            </div>
+            {view === 'brief' && activeSessionId && (
+              <BriefPanel key={activeSessionId} sessionId={activeSessionId} apiFetch={apiFetch} />
+            )}
             <div className="chat-log" id="chat-log" ref={chatLogRef}>
               {history.map((msg, index) => {
                 let roleLabel = '[SYSTEM]';
