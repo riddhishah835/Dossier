@@ -12,7 +12,7 @@ langdetect
 structlog
 pydantic-settings
 httpx
-pytest
+pytest<9
 pytest-asyncio
 readability-lxml
 beautifulsoup4
