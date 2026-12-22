@@ -8,13 +8,13 @@ Uses shared collection with session_id metadata for consistency with API.
 import chromadb
 import uuid
 import sys
+from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.services.pdf_utils import extract_text_from_pdf
 from app.services.chunking_tokens import chunk_text_by_tokens
 from app.services.embeddings import get_embedding_function
 from app.core.config import settings
-from pathlib import Path
 
 
 COLLECTION_NAME = settings.collection_name

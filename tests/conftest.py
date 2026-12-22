@@ -2,40 +2,36 @@
 pytest configuration and fixtures.
 """
 
-import pytest
-import tempfile
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
+import pytest
 
-@pytest.fixture(scope="session")
-def temp_dir():
-    """Create a temporary directory for tests."""
-    tmp = tempfile.mkdtemp()
-    yield Path(tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
-
-
-@pytest.fixture(scope="session")
-def test_db_path(temp_dir):
-    """Provide a test database path."""
-    return str(temp_dir / "test_app.db")
-
-
-@pytest.fixture(scope="session")
-def test_chroma_path(temp_dir):
-    """Provide a test ChromaDB path."""
-    return str(temp_dir / "test_chroma_db")
+# Settings are read once, when the app is first imported, so the test values
+# must be in place before any test module imports it. Otherwise the tests
+# would read and write the real database.
+_TMP = Path(tempfile.mkdtemp(prefix="dossier-tests-"))
+os.environ.update({
+    "DB_PATH": str(_TMP / "test_app.db"),
+    "CHROMA_PATH": str(_TMP / "test_chroma_db"),
+    "UPLOAD_DIR": str(_TMP / "uploads"),
+    "COLLECTION_NAME": "test_documents",
+    "LOG_LEVEL": "DEBUG",
+    "LOG_FORMAT": "console",
+    "GEMINI_API_KEY": "test-key-for-testing",
+    "DOSSIER_ACCESS_KEY": "",
+})
 
 
-@pytest.fixture(autouse=True)
-def setup_env(test_db_path, test_chroma_path, monkeypatch):
-    """Set up environment variables for tests."""
-    monkeypatch.setenv("DB_PATH", test_db_path)
-    monkeypatch.setenv("CHROMA_PATH", test_chroma_path)
-    monkeypatch.setenv("COLLECTION_NAME", "test_documents")
-    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    monkeypatch.setenv("LOG_FORMAT", "console")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key-for-testing")
+@pytest.fixture(scope="session", autouse=True)
+def _remove_temp_dir():
     yield
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def test_db_path():
+    """Provide a test database path."""
+    return os.environ["DB_PATH"]

@@ -1,11 +1,41 @@
 // Load backend URL from storage (with fallback to localhost)
 let BACKEND_URL = "http://localhost:8000";
+let ACCESS_KEY = "";
 
 chrome.storage.sync.get(["backendUrl"], (data) => {
   if (data.backendUrl) {
     BACKEND_URL = data.backendUrl;
+    document.getElementById("backendUrlInput").value = data.backendUrl;
   }
 });
+
+// The key stays in local storage so it isn't synced to other devices.
+chrome.storage.local.get(["accessKey"], (data) => {
+  if (data.accessKey) {
+    ACCESS_KEY = data.accessKey;
+    document.getElementById("accessKeyInput").value = data.accessKey;
+  }
+});
+
+// Call the backend, and turn error responses into errors with their message.
+async function callBackend(path, options) {
+  const headers = { ...options.headers };
+  if (ACCESS_KEY) headers["X-Access-Key"] = ACCESS_KEY;
+
+  let res;
+  try {
+    res = await fetch(`${BACKEND_URL}${path}`, { ...options, headers });
+  } catch (err) {
+    throw new Error("could not reach backend.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.detail === "string" ? data.detail : `backend error ${res.status}`
+    );
+  }
+  return data;
+}
 
 // Load any previously saved session for this popup session.
 // chrome.storage.local.get returns its result via a callback, not a
@@ -31,11 +61,7 @@ document.getElementById("pdfInput").addEventListener("change", async (event) => 
   formData.append("file", file);
 
   try {
-    const res = await fetch(`${BACKEND_URL}/upload`, {
-      method: "POST",
-      body: formData,
-    });
-    const data = await res.json();
+    const data = await callBackend("/upload", { method: "POST", body: formData });
 
     // Save the session_id persistently, so it survives the popup closing.
     chrome.storage.local.set({
@@ -46,7 +72,7 @@ document.getElementById("pdfInput").addEventListener("change", async (event) => 
     document.getElementById("pdfStatus").innerText =
       `LOADED: ${data.filename} (${data.chunk_count} chunks)`;
   } catch (err) {
-    document.getElementById("pdfStatus").innerText = "UPLOAD FAILED";
+    document.getElementById("pdfStatus").innerText = `UPLOAD FAILED: ${err.message}`;
   }
 });
 
@@ -64,7 +90,7 @@ document.getElementById("askBtn").addEventListener("click", () => {
     chatLog.innerText += `\nYou: ${question}\n`;
 
     try {
-      const res = await fetch(`${BACKEND_URL}/chat`, {
+      const result = await callBackend("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -72,10 +98,9 @@ document.getElementById("askBtn").addEventListener("click", () => {
           session_id: data.dossierSessionId,
         }),
       });
-      const result = await res.json();
       chatLog.innerText += `Assistant: ${result.answer}\n`;
     } catch (err) {
-      chatLog.innerText += "Error: could not reach backend.\n";
+      chatLog.innerText += `Error: ${err.message}\n`;
     }
 
     document.getElementById("questionInput").value = "";
@@ -115,34 +140,26 @@ document.getElementById("explainBtn").addEventListener("click", () => {
   const text = document.getElementById("selectedText").innerText;
   document.getElementById("answer").innerText = "Thinking...";
 
-  fetch(`${BACKEND_URL}/explain`, {
+  callBackend("/explain", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text: text }),
   })
-    .then((res) => res.json())
     .then((data) => {
       document.getElementById("answer").innerText = data.answer;
     })
     .catch((err) => {
-      document.getElementById("answer").innerText = "Error: could not reach backend.";
+      document.getElementById("answer").innerText = `Error: ${err.message}`;
     });
 });
 
-// Backend URL settings
-document.getElementById("saveBackendUrl").addEventListener("click", () => {
-  const url = document.getElementById("backendUrlInput").value.trim();
-  if (!url) return;
+// Settings
+document.getElementById("saveSettings").addEventListener("click", async () => {
+  const url = document.getElementById("backendUrlInput").value.trim().replace(/\/+$/, "");
+  BACKEND_URL = url || "http://localhost:8000";
+  ACCESS_KEY = document.getElementById("accessKeyInput").value.trim();
 
-  chrome.storage.sync.set({ backendUrl: url }, () => {
-    BACKEND_URL = url;
-    alert("Backend URL saved!");
-  });
-});
-
-// Load saved backend URL into input
-chrome.storage.sync.get(["backendUrl"], (data) => {
-  if (data.backendUrl) {
-    document.getElementById("backendUrlInput").value = data.backendUrl;
-  }
+  await chrome.storage.sync.set({ backendUrl: url });
+  await chrome.storage.local.set({ accessKey: ACCESS_KEY });
+  document.getElementById("settingsStatus").innerText = "SAVED";
 });

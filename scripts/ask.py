@@ -16,18 +16,19 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from app.core.config import settings
 from app.services.embeddings import get_embedding_function
 from app.services.generate import generate_answer
 
 
-def ask(question: str, collection_name: str = "pdf_docs", n_results: int = 2):
+def ask(question: str, collection_name: str = settings.collection_name, n_results: int = 2):
     # Connect to the SAME persistent database and the SAME embedding
     # function we used in ingest.py. This has to match - if you embedded
     # documents with one function and query with a different one, the
     # vectors live in different, incomparable "spaces" and results are
     # meaningless. This is exactly what the name() check we fixed earlier
     # guards against.
-    client = chromadb.PersistentClient(path="./chroma_db")
+    client = chromadb.PersistentClient(path=settings.chroma_path)
     collection = client.get_or_create_collection(
         name=collection_name,
         embedding_function=get_embedding_function(),

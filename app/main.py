@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import UploadFile, File, BackgroundTasks
 from app.services.pdf_utils import extract_text_from_pdf
@@ -22,6 +22,7 @@ from app.services.generate import (
 import uuid
 import re
 import os
+from pathlib import Path
 import requests
 from fastapi import HTTPException
 from datetime import datetime, timezone
@@ -36,6 +37,7 @@ from app.core.database import (
 )
 from app.core.config import settings, get_cors_origins
 from app.core.logging_config import get_logger
+from app.core.security import require_access_key
 
 logger = get_logger(__name__)
 
@@ -52,6 +54,11 @@ def sanitize_collection_name(name: str) -> str:
 
 
 COLLECTION_NAME = settings.collection_name
+
+
+def upload_path(session_id: str) -> Path:
+    """Where a session's PDF is stored. Never built from the client's filename."""
+    return Path(settings.upload_dir) / f"{session_id}.pdf"
 
 
 class ChatRequest(BaseModel):
@@ -71,16 +78,19 @@ class WebToPDFRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
     await close_db()
 
 
-app = FastAPI(lifespan=lifespan)
+# App-wide, so routes added later are protected too.
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_access_key)])
 client = chromadb.PersistentClient(path=settings.chroma_path)
 embedding_fn = get_embedding_function()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),
+    allow_origin_regex=settings.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -104,20 +114,21 @@ async def upload_pdf(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="ONLY PDF FILES ARE ACCEPTED")
 
     contents = await file.read()
-    save_path = f"data/{file.filename}"
-    with open(save_path, "wb") as f:
-        f.write(contents)
-
     session_id = uuid.uuid4().hex
+    save_path = upload_path(session_id)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    save_path.write_bytes(contents)
 
     try:
-        text = extract_text_from_pdf(save_path)
+        text = extract_text_from_pdf(str(save_path))
     except Exception as e:
         logger.error("pdf_extraction_failed", error=repr(e), filename=file.filename)
+        save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="COULD NOT READ THIS PDF")
 
     chunks = chunk_text_by_tokens(text, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
     if not chunks:
+        save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN PDF")
 
     collection = client.get_or_create_collection(
@@ -218,6 +229,8 @@ def delete_session_route(session_id: str):
     if not deleted:
         raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
 
+    upload_path(session_id).unlink(missing_ok=True)
+
     try:
         collection = client.get_collection(name=COLLECTION_NAME, embedding_function=embedding_fn)
         collection.delete(where={"session_id": session_id})
@@ -251,7 +264,6 @@ async def explain(request: ExplainRequest):
 async def web_to_pdf(request: WebToPDFRequest, background_tasks: BackgroundTasks):
     """Convert a web page to a clean, printable PDF."""
     import tempfile
-    from pathlib import Path
     
     try:
         # Create temp file for PDF output

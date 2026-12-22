@@ -132,3 +132,25 @@ class TestConvertWebpageToPDF:
 
 # Need BeautifulSoup for the test above
 from bs4 import BeautifulSoup
+
+
+ARTICLE = (
+    "<html><head><title>R&amp;D &lt;notes&gt;</title></head><body><article><h1>Head</h1>"
+    + "<p>A <b>bold</b> claim, with x &lt; y &amp; z, and enough words to be kept.</p>" * 20
+    + "<ul><li>one</li></ul><pre>if a &lt; b: pass</pre></article></body></html>"
+)
+
+
+class TestFullConversion:
+    def test_nested_article_becomes_readable_pdf(self, tmp_path):
+        """Real pages nest content in <div>/<article>, which used to crash."""
+        from pypdf import PdfReader
+
+        out = tmp_path / "out.pdf"
+        converter = WebToPDFConverter()
+        with patch.object(converter, "fetch_page", return_value=ARTICLE):
+            converter.convert('https://example.com/a?b=1&c="2"', str(out))
+
+        text = " ".join("".join(p.extract_text() for p in PdfReader(out).pages).split())
+        assert "A bold claim, with x < y & z" in text
+        assert "if a < b: pass" in text

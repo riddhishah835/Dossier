@@ -65,9 +65,13 @@ cd ..
 
 5. Set up environment variables:
 ```bash
-cp frontend/.env.example frontend/.env
-# Edit .env with your configuration
+cp .env.example .env                    # backend: add your Gemini API key here
+cp frontend/.env.example frontend/.env  # frontend: only needed if the backend moves
 ```
+
+The backend only accepts connections from your own computer by default. To let
+other devices in, set both `API_HOST=0.0.0.0` and `DOSSIER_ACCESS_KEY` in `.env`.
+Everyone with the key can see every document, so share it only with people you trust.
 
 ### Running the Application
 
@@ -90,13 +94,22 @@ pytest tests/
 
 ## API Endpoints
 
-- `POST /api/ingest` - Ingest documents
-- `POST /api/ask` - Ask questions about ingested documents
-- `GET /api/health` - Health check
+- `POST /upload` - Upload and index a PDF; returns a `session_id`
+- `POST /chat` - Ask a question about an uploaded PDF
+- `GET /sessions` - List uploaded documents
+- `GET /sessions/{session_id}` - Get one document's chat history
+- `DELETE /sessions/{session_id}` - Delete a document, its file and its chat
+- `POST /explain` - Explain a piece of text
+- `POST /web-to-pdf` - Convert a web page to a PDF
+- `GET /health` - Health check
+
+If `DOSSIER_ACCESS_KEY` is set, send it in the `X-Access-Key` header on every
+request except `/health`.
 
 ## Browser Extension
 
 The extension is located in the `extension/` directory. Load it as an unpacked extension in Chrome/Edge for quick access.
+If your backend uses an access key, enter it in the popup's settings.
 
 ## License
 

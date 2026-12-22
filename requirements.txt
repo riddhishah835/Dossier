@@ -16,3 +16,5 @@ pytest-asyncio
 readability-lxml
 beautifulsoup4
 lxml
+requests
+aiosqlite

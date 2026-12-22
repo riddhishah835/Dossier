@@ -544,3 +544,26 @@ body {
         display: none; /* Hide instructions on small mobile to save space */
     }
 }
+
+.access-key-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+  font-size: 11px;
+}
+
+.access-key-form input {
+  flex: 1;
+  min-width: 80px;
+}
+
+.access-key-form input,
+.access-key-form button {
+  background: transparent;
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  font-family: inherit;
+  padding: 4px 8px;
+}

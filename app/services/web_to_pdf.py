@@ -7,6 +7,8 @@ produces structured output with proper formatting.
 """
 
 import re
+from xml.sax.saxutils import escape
+
 import requests
 from readability import Document
 from bs4 import BeautifulSoup
@@ -93,13 +95,18 @@ class WebToPDFConverter:
             "soup": soup,
         }
     
+    @staticmethod
+    def _clean_text(node) -> str:
+        """Node text with whitespace collapsed, escaped for ReportLab markup."""
+        return escape(" ".join(node.get_text().split()))
+
     def html_to_pdf_elements(self, soup: BeautifulSoup, styles: dict) -> list:
         """Convert cleaned HTML to ReportLab flowables."""
         elements = []
         
-        def process_node(node, parent_style=None):
+        def process_node(node):
             if node.name is None:
-                text = node.strip()
+                text = escape(node.strip())
                 if text:
                     elements.append(Paragraph(text, styles["body"]))
                 return
@@ -107,30 +114,30 @@ class WebToPDFConverter:
             if node.name in ["h1", "h2", "h3", "h4", "h5", "h6"]:
                 level = int(node.name[1])
                 style = styles.get(f"h{level}", styles["body"])
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(text, style))
                     elements.append(Spacer(1, 6))
             
             elif node.name == "p":
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(text, styles["body"]))
                     elements.append(Spacer(1, 6))
             
             elif node.name in ["strong", "b"]:
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(f"<b>{text}</b>", styles["body"]))
             
             elif node.name in ["em", "i"]:
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(f"<i>{text}</i>", styles["body"]))
             
             elif node.name == "a":
-                href = node.get("href", "")
-                text = node.get_text(strip=True)
+                href = escape(node.get("href", ""), {'"': "&quot;"})
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(
                         f'<link href="{href}" color="blue">{text}</link>',
@@ -138,14 +145,13 @@ class WebToPDFConverter:
                     ))
             
             elif node.name == "img":
-                src = node.get("src", "")
-                alt = node.get("alt", "Image")
+                alt = escape(node.get("alt", "Image"))
                 elements.append(Paragraph(f"[Image: {alt}]", styles["image_placeholder"]))
             
             elif node.name in ["ul", "ol"]:
                 items = []
                 for li in node.find_all("li", recursive=False):
-                    li_text = li.get_text(strip=True)
+                    li_text = self._clean_text(li)
                     if li_text:
                         items.append(ListItem(Paragraph(li_text, styles["list_item"])))
                 if items:
@@ -154,13 +160,13 @@ class WebToPDFConverter:
                     elements.append(Spacer(1, 6))
             
             elif node.name == "blockquote":
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(f"<i>{text}</i>", styles["blockquote"]))
                     elements.append(Spacer(1, 6))
             
             elif node.name == "pre":
-                text = node.get_text()
+                text = escape(node.get_text())
                 if text:
                     elements.append(Paragraph(
                         f"<font face='Courier'>{text}</font>",
@@ -169,7 +175,7 @@ class WebToPDFConverter:
                     elements.append(Spacer(1, 6))
             
             elif node.name == "code":
-                text = node.get_text(strip=True)
+                text = self._clean_text(node)
                 if text:
                     elements.append(Paragraph(
                         f"<font face='Courier'>{text}</font>",
@@ -187,7 +193,7 @@ class WebToPDFConverter:
             
             else:
                 for child in node.children:
-                    process_node(child, style)
+                    process_node(child)
         
         for child in soup.children:
             process_node(child)
@@ -200,7 +206,7 @@ class WebToPDFConverter:
         for tr in table_elem.find_all("tr"):
             row = []
             for cell in tr.find_all(["td", "th"]):
-                text = cell.get_text(strip=True)
+                text = self._clean_text(cell)
                 row.append(Paragraph(text, styles["table_cell"]))
             if row:
                 rows.append(row)
@@ -384,9 +390,10 @@ class WebToPDFConverter:
         elements = []
         
         elements.append(Spacer(1, 1.5 * inch))
-        elements.append(Paragraph(doc_title, styles["title"]))
+        elements.append(Paragraph(escape(doc_title), styles["title"]))
         elements.append(Spacer(1, 12))
-        elements.append(Paragraph(f"Source: <link href=\"{url}\" color=\"blue\">{url}</link>", styles["subtitle"]))
+        safe_url = escape(url, {'"': "&quot;"})
+        elements.append(Paragraph(f"Source: <link href=\"{safe_url}\" color=\"blue\">{safe_url}</link>", styles["subtitle"]))
         elements.append(Spacer(1, 6))
         elements.append(Paragraph(f"Converted on: {self._get_current_date()}", styles["subtitle"]))
         elements.append(PageBreak())

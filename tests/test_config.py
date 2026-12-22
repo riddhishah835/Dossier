@@ -15,7 +15,7 @@ class TestSettings:
     def test_default_values(self):
         """Test that settings have sensible defaults."""
         s = Settings()
-        assert s.api_host == "0.0.0.0"
+        assert s.api_host == "127.0.0.1"
         assert s.api_port == 8000
         assert s.chunk_size == 512
         assert s.chunk_overlap == 50

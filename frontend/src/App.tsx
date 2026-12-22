@@ -17,6 +17,16 @@ interface Message {
 // Chrome extension always talks to the local FastAPI backend on port 8000
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
+const ACCESS_KEY_STORAGE = 'dossierAccessKey';
+
+// Every backend call goes through here so the access key is always sent
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const key = localStorage.getItem(ACCESS_KEY_STORAGE);
+  if (key) headers.set('X-Access-Key', key);
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
+
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -33,6 +43,8 @@ export default function App() {
     }
   ]);
   
+  const [accessKeyInput, setAccessKeyInput] = useState<string>('');
+  const [needsAccessKey, setNeedsAccessKey] = useState<boolean>(false);
   const [queryInput, setQueryInput] = useState<string>('');
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isTransmitting, setIsTransmitting] = useState<boolean>(false);
@@ -84,13 +96,26 @@ export default function App() {
   // Fetch all prior sessions
   const fetchSessions = async () => {
     try {
-      const res = await fetch(`${API_BASE}/sessions`);
+      const res = await apiFetch('/sessions');
+      if (res.status === 401) {
+        setNeedsAccessKey(true);
+        appendSystemError('ACCESS KEY REQUIRED.');
+        return;
+      }
       if (!res.ok) throw new Error('API FAILURE');
+      setNeedsAccessKey(false);
       const data = await res.json();
       setSessions(data.sessions || []);
     } catch (err) {
       appendSystemError('FAILED TO RETRIEVE PRIOR CASE FILES.');
     }
+  };
+
+  const handleSaveAccessKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    localStorage.setItem(ACCESS_KEY_STORAGE, accessKeyInput.trim());
+    setAccessKeyInput('');
+    await fetchSessions();
   };
 
   // Append system message helper
@@ -138,7 +163,7 @@ export default function App() {
     formData.append('file', file);
 
     try {
-      const response = await fetch(`${API_BASE}/upload`, {
+      const response = await apiFetch('/upload', {
         method: 'POST',
         body: formData
       });
@@ -186,7 +211,7 @@ export default function App() {
     if (isTypingText || isTransmitting) return;
 
     try {
-      const response = await fetch(`${API_BASE}/sessions/${sessionId}`);
+      const response = await apiFetch(`/sessions/${sessionId}`);
       if (!response.ok) {
         throw new Error('FAILED TO RETRIEVE HISTORICAL DOSSIER');
       }
@@ -240,7 +265,7 @@ export default function App() {
     setIsTransmitting(true);
 
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
+      const response = await apiFetch('/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -278,8 +303,6 @@ export default function App() {
     const frameInterval = 50; // ms between frames (~20fps)
 
     const animate = (currentTime: number) => {
-      if (!isTypingText) return;
-
       if (currentTime - lastFrameTime >= frameInterval) {
         lastFrameTime = currentTime;
 
@@ -381,6 +404,19 @@ export default function App() {
               <div className="slot-label">UPLOAD TARGET FILE</div>
               <div className="slot-subtext">DRAG PDF HERE OR CLICK TO MOUNT</div>
             </div>
+
+            {needsAccessKey && (
+              <form className="access-key-form" onSubmit={handleSaveAccessKey}>
+                <label htmlFor="access-key-input">ACCESS KEY:</label>
+                <input
+                  type="password"
+                  id="access-key-input"
+                  value={accessKeyInput}
+                  onChange={(e) => setAccessKeyInput(e.target.value)}
+                />
+                <button type="submit">UNLOCK</button>
+              </form>
+            )}
 
             <div className="dossier-metadata">
               <div className="meta-row">
