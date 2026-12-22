@@ -6,12 +6,15 @@ Or: uvicorn run:app --reload
 """
 
 import uvicorn
+from app.core.config import settings
+from app.core.security import check_bind_is_safe
 from app.main import app
 
 if __name__ == "__main__":
+    check_bind_is_safe(settings.api_host)
     uvicorn.run(
         "app.main:app",
-        host="0.0.0.0",
-        port=8000,
+        host=settings.api_host,
+        port=settings.api_port,
         reload=True,
     )

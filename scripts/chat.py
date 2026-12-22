@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from app.core.config import settings
 from app.services.embeddings import get_embedding_function
 from app.services.generate import generate_answer
 
@@ -35,9 +36,9 @@ def run_chat():
     # database and loading the embedding model both take a little time.
     # We only want to pay that cost ONCE per session, not every single
     # time you ask a question.
-    client = chromadb.PersistentClient(path="./chroma_db")
+    client = chromadb.PersistentClient(path=settings.chroma_path)
     collection = client.get_or_create_collection(
-        name="pdf_docs",
+        name=settings.collection_name,
         embedding_function=get_embedding_function(),
     )
 

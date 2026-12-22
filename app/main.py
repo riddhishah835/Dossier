@@ -2,26 +2,32 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import UploadFile, File, BackgroundTasks
-from app.services.pdf_utils import extract_text_from_pdf
+from app.services.pdf_utils import TooManyScannedPagesError, extract_pages, extract_text_from_pdf
+from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
 from app.services.chunking_tokens import chunk_text_by_tokens
+from app.services.compare import DocumentsTooLongError, compare_documents
 from app.services.embeddings import get_embedding_function
 from app.services.web_to_pdf import convert_webpage_to_pdf
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel, HttpUrl, field_validator
 from app.services.generate import (
     generate_answer,
     explain_text,
+    translate_for_search,
     MissingAPIKeyError,
     RateLimitError,
     QuotaExceededError,
     LLMError,
 )
+from app.services.language import AUTO, LANGUAGES, languages_differ, normalize_language
 import uuid
 import re
 import os
+from pathlib import Path
 import requests
 from fastapi import HTTPException
 from datetime import datetime, timezone
@@ -36,6 +42,7 @@ from app.core.database import (
 )
 from app.core.config import settings, get_cors_origins
 from app.core.logging_config import get_logger
+from app.core.security import require_access_key
 
 logger = get_logger(__name__)
 
@@ -54,13 +61,33 @@ def sanitize_collection_name(name: str) -> str:
 COLLECTION_NAME = settings.collection_name
 
 
-class ChatRequest(BaseModel):
+def upload_path(session_id: str) -> Path:
+    """Where a session's PDF (or photo, saved as a PDF) is stored. Never built from the client's filename."""
+    return Path(settings.upload_dir) / f"{session_id}.pdf"
+
+
+class LanguageChoice(BaseModel):
+    """Shared by requests whose answer can come back in a chosen language."""
+    language: str = AUTO
+
+    @field_validator("language")
+    @classmethod
+    def _supported_language(cls, value: str) -> str:
+        return normalize_language(value)
+
+
+class ChatRequest(LanguageChoice):
     question: str
     session_id: str
 
 
-class ExplainRequest(BaseModel):
+class ExplainRequest(LanguageChoice):
     text: str
+
+
+class CompareRequest(BaseModel):
+    session_id_a: str
+    session_id_b: str
 
 
 class WebToPDFRequest(BaseModel):
@@ -71,16 +98,19 @@ class WebToPDFRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     yield
     await close_db()
 
 
-app = FastAPI(lifespan=lifespan)
+# App-wide, so routes added later are protected too.
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_access_key)])
 client = chromadb.PersistentClient(path=settings.chroma_path)
 embedding_fn = get_embedding_function()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_cors_origins(),
+    allow_origin_regex=settings.cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -98,27 +128,65 @@ def health_check():
     return {"status": "ok", "chromadb": chroma_status}
 
 
+@app.get("/languages")
+def get_languages():
+    return {
+        "languages": [
+            {"code": code, "name": name, "native_name": native_name}
+            for code, (name, native_name) in LANGUAGES.items()
+        ]
+    }
+
+
+def build_search_query(collection, question: str, session_id: str) -> str:
+    """The question in the document's language, or as asked if that is not possible."""
+    sample = collection.get(where={"session_id": session_id}, limit=1)["documents"]
+    if not sample or not languages_differ(question, sample[0]):
+        return question
+    try:
+        return translate_for_search(question, sample[0][:1000])
+    except LLMError as e:
+        logger.warning("query_translation_failed", session_id=session_id, error=str(e))
+        return question
+
+
 @app.post("/upload")
 async def upload_pdf(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="ONLY PDF FILES ARE ACCEPTED")
+    filename = file.filename.lower()
+    if not filename.endswith((".pdf", *IMAGE_EXTENSIONS)):
+        raise HTTPException(status_code=400, detail="ONLY PDF FILES AND PHOTOS ARE ACCEPTED")
 
     contents = await file.read()
-    save_path = f"data/{file.filename}"
-    with open(save_path, "wb") as f:
-        f.write(contents)
+    if filename.endswith(IMAGE_EXTENSIONS):
+        try:
+            contents = await run_in_threadpool(image_to_pdf, contents)
+        except ValueError as e:
+            logger.error("photo_conversion_failed", error=repr(e), filename=file.filename)
+            raise HTTPException(status_code=400, detail="COULD NOT READ THIS PHOTO")
 
     session_id = uuid.uuid4().hex
+    save_path = upload_path(session_id)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+    save_path.write_bytes(contents)
 
     try:
-        text = extract_text_from_pdf(save_path)
+        # In a thread, because OCR is slow and would stall every other request.
+        text = await run_in_threadpool(extract_text_from_pdf, str(save_path))
+    except TooManyScannedPagesError:
+        save_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"TOO MANY SCANNED PAGES. THE LIMIT IS {settings.ocr_max_pages}",
+        )
     except Exception as e:
         logger.error("pdf_extraction_failed", error=repr(e), filename=file.filename)
+        save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="COULD NOT READ THIS PDF")
 
     chunks = chunk_text_by_tokens(text, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
-    if not chunks:
-        raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN PDF")
+    if not text.strip():
+        save_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN THIS DOCUMENT")
 
     collection = client.get_or_create_collection(
         name=COLLECTION_NAME,
@@ -156,7 +224,7 @@ async def chat(request: ChatRequest):
         raise HTTPException(status_code=400, detail="NO DOCUMENT LOADED FOR THIS SESSION")
 
     results = collection.query(
-        query_texts=[request.question],
+        query_texts=[build_search_query(collection, request.question, request.session_id)],
         n_results=settings.default_n_results,
         where={"session_id": request.session_id},
     )
@@ -174,7 +242,7 @@ async def chat(request: ChatRequest):
     combined_context = chunks + [f"conversation so far:\n{history_text}"]
 
     try:
-        answer = generate_answer(request.question, combined_context)
+        answer = generate_answer(request.question, combined_context, request.language)
         logger.info("chat_response_generated", session_id=request.session_id, question_length=len(request.question))
     except MissingAPIKeyError as e:
         logger.error("llm_missing_api_key", session_id=request.session_id)
@@ -218,6 +286,8 @@ def delete_session_route(session_id: str):
     if not deleted:
         raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
 
+    upload_path(session_id).unlink(missing_ok=True)
+
     try:
         collection = client.get_collection(name=COLLECTION_NAME, embedding_function=embedding_fn)
         collection.delete(where={"session_id": session_id})
@@ -234,7 +304,7 @@ async def explain(request: ExplainRequest):
         raise HTTPException(status_code=400, detail="NO TEXT PROVIDED")
 
     try:
-        answer = explain_text(request.text)
+        answer = explain_text(request.text, request.language)
     except MissingAPIKeyError as e:
         raise HTTPException(status_code=503, detail="LLM service not configured")
     except RateLimitError as e:
@@ -247,11 +317,58 @@ async def explain(request: ExplainRequest):
     return {"answer": answer}
 
 
+def load_document_for_comparison(session_id: str) -> tuple[str, list[str]]:
+    """Return a session's filename and page texts."""
+    session_data = get_session(session_id)
+    if session_data is None:
+        raise HTTPException(status_code=404, detail="SESSION NOT FOUND")
+    filename = session_data["filename"]
+
+    path = upload_path(session_id)
+    if not path.exists():
+        # Sessions from before PDFs were stored by session ID
+        raise HTTPException(status_code=409, detail=f"UPLOAD {filename} AGAIN TO COMPARE IT")
+    try:
+        pages = extract_pages(str(path))
+    except Exception as e:
+        logger.error("pdf_extraction_failed", error=repr(e), session_id=session_id)
+        raise HTTPException(status_code=400, detail=f"COULD NOT READ {filename}")
+    if not any(page.strip() for page in pages):
+        raise HTTPException(status_code=400, detail=f"NO READABLE TEXT FOUND IN {filename}")
+    return filename, pages
+
+
+# A plain function, so that OCR and the slow model call run outside the event loop
+@app.post("/compare")
+def compare(request: CompareRequest):
+    if request.session_id_a == request.session_id_b:
+        raise HTTPException(status_code=400, detail="CHOOSE TWO DIFFERENT DOCUMENTS")
+
+    filename_a, pages_a = load_document_for_comparison(request.session_id_a)
+    filename_b, pages_b = load_document_for_comparison(request.session_id_b)
+
+    try:
+        result = compare_documents(pages_a, pages_b)
+    except DocumentsTooLongError:
+        raise HTTPException(status_code=413, detail="THESE DOCUMENTS ARE TOO LONG TO COMPARE")
+    except MissingAPIKeyError:
+        raise HTTPException(status_code=503, detail="LLM service not configured")
+    except RateLimitError:
+        raise HTTPException(status_code=429, detail="LLM rate limit exceeded, please try again")
+    except QuotaExceededError:
+        raise HTTPException(status_code=503, detail="LLM quota exceeded")
+    except LLMError as e:
+        logger.error("comparison_failed", error=str(e))
+        raise HTTPException(status_code=502, detail=f"LLM error: {e}")
+
+    logger.info("documents_compared", differences=len(result["differences"]))
+    return {"filename_a": filename_a, "filename_b": filename_b, **result}
+
+
 @app.post("/web-to-pdf")
 async def web_to_pdf(request: WebToPDFRequest, background_tasks: BackgroundTasks):
     """Convert a web page to a clean, printable PDF."""
     import tempfile
-    from pathlib import Path
     
     try:
         # Create temp file for PDF output

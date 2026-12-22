@@ -4,6 +4,7 @@
   "version": "0.1",
   "description": "Explain any selected text using your local AI backend.",
   "permissions": ["activeTab", "scripting","storage"],
+  "host_permissions": ["http://localhost/*", "http://127.0.0.1/*"],
   "action": {
     "default_title": "DOSSIER",
     "default_popup":"popup.html"

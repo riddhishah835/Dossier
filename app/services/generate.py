@@ -8,6 +8,7 @@ import os
 from google import genai
 from google.genai import errors as genai_errors
 from app.core.logging_config import get_logger
+from app.services.language import AUTO, answer_language_rule
 
 logger = get_logger(__name__)
 
@@ -106,13 +107,14 @@ def _generate_with_retry(client: genai.Client, prompt: str, model: str = DEFAULT
     raise last_error or LLMError("Max retries exceeded")
 
 
-def generate_answer(question: str, context_chunks: list[str]) -> str:
+def generate_answer(question: str, context_chunks: list[str], language: str = AUTO) -> str:
     """
     Generate an answer using retrieved context chunks.
 
     Args:
         question: User's question
         context_chunks: Retrieved document chunks
+        language: Language code to answer in, or "auto" to match the question
 
     Returns:
         Generated answer string
@@ -129,6 +131,8 @@ def generate_answer(question: str, context_chunks: list[str]) -> str:
 If the context mentions the function, library, or topic (such as numpy, pandas, pd.cut, etc.) but does not fully define or explain it, you should supplement with your own knowledge of Python, NumPy, and Pandas to provide a helpful, clear explanation for a student.
 Otherwise, if the question is completely unrelated to the topics or context, say "I don't have enough information to answer that."
 Respond in a complete sentence or two.
+{answer_language_rule(language, same_as="the question")} This applies even when the context or the earlier conversation is in another language, and to the "I don't have enough information" reply.
+If you quote the context, keep the quote in its original wording and follow it with a translation when that differs from the language of your reply.
 
 Context:
 {context}
@@ -141,12 +145,36 @@ Answer:"""
     return _generate_with_retry(client, prompt)
 
 
-def explain_text(text: str) -> str:
+def translate_for_search(question: str, document_sample: str) -> str:
+    """
+    Put a question into the document's language, for retrieval only.
+
+    The embedding model is trained on English and matches poorly across
+    languages, so a Spanish question would miss the right parts of an English
+    lease.
+    """
+    prompt = f"""Translate the question into the language the document sample is written in.
+If it is already in that language, repeat it unchanged. Use the sample only to identify the language. Do not answer the question.
+Reply with the question only.
+
+Document sample:
+{document_sample}
+
+Question: {question}
+
+Translated question:"""
+
+    client = _create_client()
+    return _generate_with_retry(client, prompt).strip()
+
+
+def explain_text(text: str, language: str = AUTO) -> str:
     """
     Explain a piece of text in simple terms.
 
     Args:
         text: Text to explain
+        language: Language code to explain in, or "auto" to match the text
 
     Returns:
         Explanation string
@@ -154,8 +182,10 @@ def explain_text(text: str) -> str:
     if not text or not text.strip():
         return "No text provided to explain."
 
-    prompt = f"""Explain the following text clearly and concisely, as if to someone unfamiliar with the topic:
+    prompt = f"""Explain the following text clearly and concisely, as if to someone unfamiliar with the topic.
+{answer_language_rule(language, same_as="the text")}
 
+Text:
 {text}
 
 Explanation:"""

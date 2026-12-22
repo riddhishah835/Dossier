@@ -15,15 +15,23 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # API
-    api_host: str = Field(default="0.0.0.0", alias="API_HOST")
+    api_host: str = Field(default="127.0.0.1", alias="API_HOST")
     api_port: int = Field(default=8000, alias="API_PORT")
     api_reload: bool = Field(default=False, alias="API_RELOAD")
 
     # CORS
     cors_origins: List[str] = Field(
-        default=["http://localhost:5173", "http://localhost:3000", "chrome-extension://*"],
+        default=["http://localhost:5173", "http://localhost:3000"],
         alias="CORS_ORIGINS"
     )
+    # Unpacked extensions get a different ID on each machine, so match any.
+    cors_origin_regex: str = Field(
+        default=r"chrome-extension://[a-p]{32}", alias="CORS_ORIGIN_REGEX"
+    )
+
+    # Shared key clients send in the X-Access-Key header. Empty turns the check
+    # off, which run.py only allows when listening on this computer alone.
+    access_key: str = Field(default="", alias="DOSSIER_ACCESS_KEY")
 
     # Database
     db_path: str = Field(default="./app.db", alias="DB_PATH")
@@ -54,6 +62,9 @@ class Settings(BaseSettings):
     # File upload
     upload_dir: str = Field(default="./data", alias="UPLOAD_DIR")
     max_file_size_mb: int = Field(default=50, alias="MAX_FILE_SIZE_MB")
+
+    # Scanned pages take a few seconds each, so cap how many one upload can hold
+    ocr_max_pages: int = Field(default=50, alias="OCR_MAX_PAGES")
 
     class Config:
         env_file = ".env"

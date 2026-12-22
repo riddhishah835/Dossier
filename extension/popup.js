@@ -1,11 +1,71 @@
 // Load backend URL from storage (with fallback to localhost)
 let BACKEND_URL = "http://localhost:8000";
+let ACCESS_KEY = "";
 
-chrome.storage.sync.get(["backendUrl"], (data) => {
-  if (data.backendUrl) {
-    BACKEND_URL = data.backendUrl;
+const languageSelect = document.getElementById("languageSelect");
+
+async function loadSettings() {
+  const synced = await chrome.storage.sync.get(["backendUrl"]);
+  if (synced.backendUrl) {
+    BACKEND_URL = synced.backendUrl;
+    document.getElementById("backendUrlInput").value = synced.backendUrl;
   }
+
+  // The key stays in local storage so it isn't synced to other devices.
+  const local = await chrome.storage.local.get(["accessKey"]);
+  if (local.accessKey) {
+    ACCESS_KEY = local.accessKey;
+    document.getElementById("accessKeyInput").value = local.accessKey;
+  }
+
+  await loadLanguages();
+}
+
+// If the backend can't be reached the selector keeps its one "auto" option.
+async function loadLanguages() {
+  try {
+    const { languages } = await callBackend("/languages", {});
+    const options = languages.map(({ code, native_name }) => new Option(native_name, code));
+    languageSelect.replaceChildren(new Option("Auto language", "auto"), ...options);
+    const { language } = await chrome.storage.sync.get(["language"]);
+    languageSelect.value = languages.some(({ code }) => code === language) ? language : "auto";
+  } catch (err) {
+    console.warn("Could not load languages", err);
+  }
+}
+
+// Call the backend, and turn error responses into errors with their message.
+async function callBackend(path, options) {
+  const headers = { ...options.headers };
+  if (ACCESS_KEY) headers["X-Access-Key"] = ACCESS_KEY;
+
+  let res;
+  try {
+    res = await fetch(`${BACKEND_URL}${path}`, { ...options, headers });
+  } catch (err) {
+    throw new Error("could not reach backend.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      typeof data.detail === "string" ? data.detail : `backend error ${res.status}`
+    );
+  }
+  return data;
+}
+
+languageSelect.addEventListener("change", () => {
+  chrome.storage.sync.set({ language: languageSelect.value });
 });
+
+// A question shows which language the reader wants, but a selected passage only
+// shows the page's language. So for passages "auto" means the browser's language.
+function explainLanguage() {
+  if (languageSelect.value !== "auto") return languageSelect.value;
+  const offered = [...languageSelect.options].map((option) => option.value);
+  const supported = offered.includes(navigator.language.split("-")[0].toLowerCase());
+  return supported ? navigator.language : "auto";
+}
 
 // Load any previously saved session for this popup session.
 // chrome.storage.local.get returns its result via a callback, not a
@@ -31,11 +91,7 @@ document.getElementById("pdfInput").addEventListener("change", async (event) => 
   formData.append("file", file);
 
   try {
-    const res = await fetch(`${BACKEND_URL}/upload`, {
-      method: "POST",
-      body: formData,
-    });
-    const data = await res.json();
+    const data = await callBackend("/upload", { method: "POST", body: formData });
 
     // Save the session_id persistently, so it survives the popup closing.
     chrome.storage.local.set({
@@ -46,7 +102,7 @@ document.getElementById("pdfInput").addEventListener("change", async (event) => 
     document.getElementById("pdfStatus").innerText =
       `LOADED: ${data.filename} (${data.chunk_count} chunks)`;
   } catch (err) {
-    document.getElementById("pdfStatus").innerText = "UPLOAD FAILED";
+    document.getElementById("pdfStatus").innerText = `UPLOAD FAILED: ${err.message}`;
   }
 });
 
@@ -64,18 +120,18 @@ document.getElementById("askBtn").addEventListener("click", () => {
     chatLog.innerText += `\nYou: ${question}\n`;
 
     try {
-      const res = await fetch(`${BACKEND_URL}/chat`, {
+      const result = await callBackend("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: question,
           session_id: data.dossierSessionId,
+          language: languageSelect.value,
         }),
       });
-      const result = await res.json();
       chatLog.innerText += `Assistant: ${result.answer}\n`;
     } catch (err) {
-      chatLog.innerText += "Error: could not reach backend.\n";
+      chatLog.innerText += `Error: ${err.message}\n`;
     }
 
     document.getElementById("questionInput").value = "";
@@ -115,34 +171,29 @@ document.getElementById("explainBtn").addEventListener("click", () => {
   const text = document.getElementById("selectedText").innerText;
   document.getElementById("answer").innerText = "Thinking...";
 
-  fetch(`${BACKEND_URL}/explain`, {
+  callBackend("/explain", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: text }),
+    body: JSON.stringify({ text: text, language: explainLanguage() }),
   })
-    .then((res) => res.json())
     .then((data) => {
       document.getElementById("answer").innerText = data.answer;
     })
     .catch((err) => {
-      document.getElementById("answer").innerText = "Error: could not reach backend.";
+      document.getElementById("answer").innerText = `Error: ${err.message}`;
     });
 });
 
-// Backend URL settings
-document.getElementById("saveBackendUrl").addEventListener("click", () => {
-  const url = document.getElementById("backendUrlInput").value.trim();
-  if (!url) return;
+// Settings
+document.getElementById("saveSettings").addEventListener("click", async () => {
+  const url = document.getElementById("backendUrlInput").value.trim().replace(/\/+$/, "");
+  BACKEND_URL = url || "http://localhost:8000";
+  ACCESS_KEY = document.getElementById("accessKeyInput").value.trim();
 
-  chrome.storage.sync.set({ backendUrl: url }, () => {
-    BACKEND_URL = url;
-    alert("Backend URL saved!");
-  });
+  await chrome.storage.sync.set({ backendUrl: url });
+  await chrome.storage.local.set({ accessKey: ACCESS_KEY });
+  document.getElementById("settingsStatus").innerText = "SAVED";
+  await loadLanguages();
 });
 
-// Load saved backend URL into input
-chrome.storage.sync.get(["backendUrl"], (data) => {
-  if (data.backendUrl) {
-    document.getElementById("backendUrlInput").value = data.backendUrl;
-  }
-});
+loadSettings();

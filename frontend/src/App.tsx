@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import ComparePanel from './ComparePanel';
 import './App.css';
 
 interface Session {
@@ -14,8 +15,30 @@ interface Message {
   timestamp?: string;
 }
 
+interface Language {
+  code: string;
+  native_name: string;
+}
+
+const LANGUAGE_KEY = 'dossierLanguage';
+
 // Chrome extension always talks to the local FastAPI backend on port 8000
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+const ACCESS_KEY_STORAGE = 'dossierAccessKey';
+
+// Every backend call goes through here so the access key is always sent
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const key = localStorage.getItem(ACCESS_KEY_STORAGE);
+  if (key) headers.set('X-Access-Key', key);
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
+
+// Keep in step with IMAGE_EXTENSIONS in app/services/ocr.py
+const ACCEPTED_EXTENSIONS = [
+  '.pdf', '.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.tif', '.tiff',
+];
 
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -33,10 +56,17 @@ export default function App() {
     }
   ]);
   
+  const [isComparing, setIsComparing] = useState<boolean>(false);
+  const [accessKeyInput, setAccessKeyInput] = useState<string>('');
+  const [needsAccessKey, setNeedsAccessKey] = useState<boolean>(false);
   const [queryInput, setQueryInput] = useState<string>('');
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [isTransmitting, setIsTransmitting] = useState<boolean>(false);
   
+  // Answer language: 'auto' replies in the language of the question
+  const [languages, setLanguages] = useState<Language[]>([]);
+  const [language, setLanguage] = useState<string>(() => localStorage.getItem(LANGUAGE_KEY) || 'auto');
+
   // Typewriter state variables
   const [typedText, setTypedText] = useState<string>('');
   const [isTypingText, setIsTypingText] = useState<boolean>(false);
@@ -54,6 +84,7 @@ export default function App() {
   // Effect: Fetch sessions on load
   useEffect(() => {
     fetchSessions();
+    fetchLanguages();
     
     // Remove boot glitch after 800ms
     const container = document.getElementById('terminal-container');
@@ -84,13 +115,46 @@ export default function App() {
   // Fetch all prior sessions
   const fetchSessions = async () => {
     try {
-      const res = await fetch(`${API_BASE}/sessions`);
+      const res = await apiFetch('/sessions');
+      if (res.status === 401) {
+        setNeedsAccessKey(true);
+        appendSystemError('ACCESS KEY REQUIRED.');
+        return;
+      }
       if (!res.ok) throw new Error('API FAILURE');
+      setNeedsAccessKey(false);
       const data = await res.json();
       setSessions(data.sessions || []);
     } catch (err) {
       appendSystemError('FAILED TO RETRIEVE PRIOR CASE FILES.');
     }
+  };
+
+  const handleSaveAccessKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    localStorage.setItem(ACCESS_KEY_STORAGE, accessKeyInput.trim());
+    setAccessKeyInput('');
+    await fetchSessions();
+    await fetchLanguages();
+  };
+
+  // Without the list the selector still offers AUTO, so a failure needs no message
+  const fetchLanguages = async () => {
+    try {
+      const res = await apiFetch('/languages');
+      if (!res.ok) return;
+      const available: Language[] = (await res.json()).languages;
+      setLanguages(available);
+      // Drop a saved choice that the backend no longer offers
+      setLanguage(current => available.some(l => l.code === current) ? current : 'auto');
+    } catch {
+      // Backend unreachable: fetchSessions already reports it
+    }
+  };
+
+  const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setLanguage(e.target.value);
+    localStorage.setItem(LANGUAGE_KEY, e.target.value);
   };
 
   // Append system message helper
@@ -124,8 +188,9 @@ export default function App() {
 
   // Upload handler
   const handleFileUpload = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      appendSystemError('INVALID TARGET TYPE. ONLY PDF SPECIMENS ACCEPTED.');
+    const name = file.name.toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+      appendSystemError('INVALID TARGET TYPE. ONLY PDF AND PHOTO SPECIMENS ACCEPTED.');
       return;
     }
 
@@ -138,7 +203,7 @@ export default function App() {
     formData.append('file', file);
 
     try {
-      const response = await fetch(`${API_BASE}/upload`, {
+      const response = await apiFetch('/upload', {
         method: 'POST',
         body: formData
       });
@@ -186,7 +251,7 @@ export default function App() {
     if (isTypingText || isTransmitting) return;
 
     try {
-      const response = await fetch(`${API_BASE}/sessions/${sessionId}`);
+      const response = await apiFetch(`/sessions/${sessionId}`);
       if (!response.ok) {
         throw new Error('FAILED TO RETRIEVE HISTORICAL DOSSIER');
       }
@@ -240,14 +305,15 @@ export default function App() {
     setIsTransmitting(true);
 
     try {
-      const response = await fetch(`${API_BASE}/chat`, {
+      const response = await apiFetch('/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
           question: query,
-          session_id: activeSessionId
+          session_id: activeSessionId,
+          language
         })
       });
 
@@ -278,8 +344,6 @@ export default function App() {
     const frameInterval = 50; // ms between frames (~20fps)
 
     const animate = (currentTime: number) => {
-      if (!isTypingText) return;
-
       if (currentTime - lastFrameTime >= frameInterval) {
         lastFrameTime = currentTime;
 
@@ -322,6 +386,13 @@ export default function App() {
             >
               {isSidebarOpen ? '◀ HIDE FILES' : '▶ CASE FILES'}
             </button>
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              onClick={() => setIsComparing(!isComparing)}
+            >
+              {isComparing ? '◀ BACK TO CHAT' : '⇄ COMPARE'}
+            </button>
             <div className="badge-redacted">TOP SECRET // EYES ONLY</div>
           </div>
           <div className="session-info">
@@ -334,7 +405,15 @@ export default function App() {
         </header>
 
         {/* Main Workspace */}
-        <main className="terminal-body">
+        {isComparing && (
+          <ComparePanel
+            sessions={sessions}
+            accept={ACCEPTED_EXTENSIONS.join(',')}
+            apiFetch={apiFetch}
+            onUploaded={fetchSessions}
+          />
+        )}
+        <main className="terminal-body" style={isComparing ? { display: 'none' } : undefined}>
           
           {/* Leftmost Panel: Prior Dossiers History */}
           <section className={`sidebar-panel ${isSidebarOpen ? '' : 'collapsed'}`}>
@@ -374,13 +453,26 @@ export default function App() {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileChange}
-                accept=".pdf"
+                accept={ACCEPTED_EXTENSIONS.join(',')}
                 style={{ display: 'none' }}
               />
               <div className="slot-opening"></div>
               <div className="slot-label">UPLOAD TARGET FILE</div>
-              <div className="slot-subtext">DRAG PDF HERE OR CLICK TO MOUNT</div>
+              <div className="slot-subtext">DRAG PDF OR PHOTO HERE OR CLICK TO MOUNT</div>
             </div>
+
+            {needsAccessKey && (
+              <form className="access-key-form" onSubmit={handleSaveAccessKey}>
+                <label htmlFor="access-key-input">ACCESS KEY:</label>
+                <input
+                  type="password"
+                  id="access-key-input"
+                  value={accessKeyInput}
+                  onChange={(e) => setAccessKeyInput(e.target.value)}
+                />
+                <button type="submit">UNLOCK</button>
+              </form>
+            )}
 
             <div className="dossier-metadata">
               <div className="meta-row">
@@ -413,7 +505,7 @@ export default function App() {
             <div className="protocol-instructions">
               <h4>// OPERATION PROTOCOL</h4>
               <ol>
-                <li>FEED TARGET PDF INTO UPLOAD SLOT.</li>
+                <li>FEED TARGET PDF OR PHOTO INTO UPLOAD SLOT.</li>
                 <li>AWAIT SEGMENT CHROMATIC INDEXING.</li>
                 <li>TRANSMIT INTERROGATION QUERIES BELOW.</li>
                 <li>AVOID DISCLOSING SESSION SIGNALS.</li>
@@ -442,7 +534,7 @@ export default function App() {
                   <div key={index} className={`log-row ${rowClass}`}>
                     <span className="timestamp">[{msg.timestamp || '00:00:00'}]</span>
                     <span className="role-label">{roleLabel}:</span>
-                    <span>{msg.content}</span>
+                    <span className="message-text" dir="auto">{msg.content}</span>
                   </div>
                 );
               })}
@@ -461,7 +553,7 @@ export default function App() {
                 <div className="log-row analyst">
                   <span className="timestamp">[{getFormattedTime()}]</span>
                   <span className="role-label">[ANALYST]:</span>
-                  <span>{typedText}</span>
+                  <span className="message-text" dir="auto">{typedText}</span>
                   <span className="blinking-cursor">▋</span>
                 </div>
               )}
@@ -480,6 +572,18 @@ export default function App() {
                 disabled={isTransmitting || isTypingText}
               />
               <span className="blinking-cursor">▋</span>
+              <select
+                className="language-select"
+                aria-label="Answer language"
+                title="Answer language"
+                value={language}
+                onChange={handleLanguageChange}
+              >
+                <option value="auto">AUTO LANGUAGE</option>
+                {languages.map((l) => (
+                  <option key={l.code} value={l.code}>{l.native_name}</option>
+                ))}
+              </select>
               <button 
                 type="submit" 
                 id="transmit-btn"
