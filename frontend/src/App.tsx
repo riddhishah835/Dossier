@@ -27,6 +27,11 @@ function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${API_BASE}${path}`, { ...init, headers });
 }
 
+// Keep in step with IMAGE_EXTENSIONS in app/services/ocr.py
+const ACCEPTED_EXTENSIONS = [
+  '.pdf', '.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.tif', '.tiff',
+];
+
 export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -149,8 +154,9 @@ export default function App() {
 
   // Upload handler
   const handleFileUpload = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      appendSystemError('INVALID TARGET TYPE. ONLY PDF SPECIMENS ACCEPTED.');
+    const name = file.name.toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+      appendSystemError('INVALID TARGET TYPE. ONLY PDF AND PHOTO SPECIMENS ACCEPTED.');
       return;
     }
 
@@ -397,12 +403,12 @@ export default function App() {
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileChange}
-                accept=".pdf"
+                accept={ACCEPTED_EXTENSIONS.join(',')}
                 style={{ display: 'none' }}
               />
               <div className="slot-opening"></div>
               <div className="slot-label">UPLOAD TARGET FILE</div>
-              <div className="slot-subtext">DRAG PDF HERE OR CLICK TO MOUNT</div>
+              <div className="slot-subtext">DRAG PDF OR PHOTO HERE OR CLICK TO MOUNT</div>
             </div>
 
             {needsAccessKey && (
@@ -449,7 +455,7 @@ export default function App() {
             <div className="protocol-instructions">
               <h4>// OPERATION PROTOCOL</h4>
               <ol>
-                <li>FEED TARGET PDF INTO UPLOAD SLOT.</li>
+                <li>FEED TARGET PDF OR PHOTO INTO UPLOAD SLOT.</li>
                 <li>AWAIT SEGMENT CHROMATIC INDEXING.</li>
                 <li>TRANSMIT INTERROGATION QUERIES BELOW.</li>
                 <li>AVOID DISCLOSING SESSION SIGNALS.</li>

@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     upload_dir: str = Field(default="./data", alias="UPLOAD_DIR")
     max_file_size_mb: int = Field(default=50, alias="MAX_FILE_SIZE_MB")
 
+    # Scanned pages take a few seconds each, so cap how many one upload can hold
+    ocr_max_pages: int = Field(default=50, alias="OCR_MAX_PAGES")
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

@@ -18,3 +18,8 @@ beautifulsoup4
 lxml
 requests
 aiosqlite
+rapidocr
+onnxruntime
+pypdfium2
+pillow
+pillow-heif

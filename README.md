@@ -5,6 +5,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 ## Features
 
 - **Document Processing**: Ingest and process PDFs, web content, and other documents
+- **Scans and Photos**: Reads scanned PDFs and phone photos (JPG, PNG, HEIC, WebP, TIFF) on your own computer, in English and other Latin-script languages
 - **Smart Chunking**: Token-based and semantic chunking strategies
 - **Vector Embeddings**: Generate embeddings for semantic search
 - **RAG Pipeline**: Retrieval-Augmented Generation for Q&A
@@ -94,7 +95,7 @@ pytest tests/
 
 ## API Endpoints
 
-- `POST /upload` - Upload and index a PDF; returns a `session_id`
+- `POST /upload` - Upload and index a PDF or a photo of a page; returns a `session_id`
 - `POST /chat` - Ask a question about an uploaded PDF
 - `GET /sessions` - List uploaded documents
 - `GET /sessions/{session_id}` - Get one document's chat history

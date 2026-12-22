@@ -3,9 +3,11 @@ load_dotenv()
 
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import UploadFile, File, BackgroundTasks
-from app.services.pdf_utils import extract_text_from_pdf
+from app.services.pdf_utils import TooManyScannedPagesError, extract_text_from_pdf
+from app.services.ocr import IMAGE_EXTENSIONS, image_to_pdf
 import chromadb
 from app.services.chunking_tokens import chunk_text_by_tokens
 from app.services.embeddings import get_embedding_function
@@ -57,7 +59,7 @@ COLLECTION_NAME = settings.collection_name
 
 
 def upload_path(session_id: str) -> Path:
-    """Where a session's PDF is stored. Never built from the client's filename."""
+    """Where a session's PDF (or photo, saved as a PDF) is stored. Never built from the client's filename."""
     return Path(settings.upload_dir) / f"{session_id}.pdf"
 
 
@@ -110,26 +112,41 @@ def health_check():
 
 @app.post("/upload")
 async def upload_pdf(file: UploadFile = File(...)):
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="ONLY PDF FILES ARE ACCEPTED")
+    filename = file.filename.lower()
+    if not filename.endswith((".pdf", *IMAGE_EXTENSIONS)):
+        raise HTTPException(status_code=400, detail="ONLY PDF FILES AND PHOTOS ARE ACCEPTED")
 
     contents = await file.read()
+    if filename.endswith(IMAGE_EXTENSIONS):
+        try:
+            contents = await run_in_threadpool(image_to_pdf, contents)
+        except ValueError as e:
+            logger.error("photo_conversion_failed", error=repr(e), filename=file.filename)
+            raise HTTPException(status_code=400, detail="COULD NOT READ THIS PHOTO")
+
     session_id = uuid.uuid4().hex
     save_path = upload_path(session_id)
     save_path.parent.mkdir(parents=True, exist_ok=True)
     save_path.write_bytes(contents)
 
     try:
-        text = extract_text_from_pdf(str(save_path))
+        # In a thread, because OCR is slow and would stall every other request.
+        text = await run_in_threadpool(extract_text_from_pdf, str(save_path))
+    except TooManyScannedPagesError:
+        save_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=400,
+            detail=f"TOO MANY SCANNED PAGES. THE LIMIT IS {settings.ocr_max_pages}",
+        )
     except Exception as e:
         logger.error("pdf_extraction_failed", error=repr(e), filename=file.filename)
         save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail="COULD NOT READ THIS PDF")
 
     chunks = chunk_text_by_tokens(text, chunk_size=settings.chunk_size, overlap=settings.chunk_overlap)
-    if not chunks:
+    if not text.strip():
         save_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN PDF")
+        raise HTTPException(status_code=400, detail="NO READABLE TEXT FOUND IN THIS DOCUMENT")
 
     collection = client.get_or_create_collection(
         name=COLLECTION_NAME,
