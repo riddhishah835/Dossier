@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.core.logging_config import get_logger
 from app.services import generate
+from app.services.citations import QuoteFinder
 from app.services.generate import LLMError
 
 logger = get_logger(__name__)
@@ -160,26 +161,11 @@ def _letters(text: str) -> str:
     return re.sub(r"[\W_]+", "", text).casefold()
 
 
-def find_page(quote: str, pages: list[str], suggested: int) -> int | None:
-    """The page where the quote starts, or None if it isn't in the document."""
-    needle = _letters(quote)
-    if not needle:
-        return None
-    texts = [_letters(page) for page in pages]
-    hits = [i for i, text in enumerate(texts, start=1) if needle in text]
-    if hits:
-        return suggested if suggested in hits else hits[0]
-    for i in range(len(texts) - 1):
-        if needle in texts[i] + texts[i + 1]:
-            return i + 1
-    return None
-
-
-def _check(item: ModelDeadline, session_id: str, pages: list[str], known: dict[date, bool]) -> dict:
+def _check(item: ModelDeadline, session_id: str, finder: QuoteFinder, known: dict[date, bool]) -> dict:
     """Turn a reported deadline into the one we show, with anything to double-check."""
     checks = []
-    page = find_page(item.quote, pages, item.page)
-    if page is None:
+    found = finder.find(item.quote, item.page)
+    if found is None:
         checks.append("This wording was not found in the document.")
 
     day = until = None
@@ -218,8 +204,9 @@ def _check(item: ModelDeadline, session_id: str, pages: list[str], known: dict[d
         "depends_on": "" if day else item.depends_on,
         "repeats": item.repeats if day else None,
         "repeat_until": until.isoformat() if until else None,
-        "quote": item.quote,
-        "page": page,
+        "quote": found["quote"] if found else item.quote,
+        "page": found["page"] if found else None,
+        "page_end": found["page_end"] if found else None,
         "checks": checks,
     }
 
@@ -285,6 +272,7 @@ def extract_deadlines(session_id: str, pages: list[str]) -> list[dict]:
     client = generate._create_client()
     reported = _parse_reply(generate._generate_with_retry(client, _build_prompt(pages)))
     known = dates_in_text("\n".join(pages))
-    checked = [_check(item, session_id, pages, known) for item in reported]
+    finder = QuoteFinder(pages)
+    checked = [_check(item, session_id, finder, known) for item in reported]
     unique = {deadline["id"]: deadline for deadline in checked}
     return sorted(unique.values(), key=lambda d: d["date"] or "9999")

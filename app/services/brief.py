@@ -6,8 +6,6 @@ must quote the document, and quotes that aren't really there are thrown away,
 so a point the model made up never reaches the reader.
 """
 
-import unicodedata
-from bisect import bisect_right
 from collections.abc import Callable
 from typing import Literal
 
@@ -18,6 +16,7 @@ from app.core.config import settings
 from app.core.database import finish_brief
 from app.core.logging_config import get_logger
 from app.services import generate
+from app.services.citations import QuoteFinder
 from app.services.generate import (
     LLMError,
     MissingAPIKeyError,
@@ -28,9 +27,6 @@ from app.services.generate import (
 logger = get_logger(__name__)
 
 SECTIONS = ("costs", "obligations", "cancellation", "penalties", "red_flags")
-
-# Shorter quotes ("the tenant") would match somewhere by chance
-MIN_QUOTE_CHARS = 12
 
 
 # Shape of the model's reply. Gemini fills it in directly, so the field names
@@ -84,54 +80,6 @@ Document:
 """
 
 
-def _squash(text: str) -> tuple[str, list[int]]:
-    """
-    Drop what differs between a PDF's text and a faithful copy of it: spacing,
-    line-break hyphens, quote styles and case. Also returns where each
-    remaining character came from.
-    """
-    chars, positions = [], []
-    for i, original in enumerate(text):
-        for char in unicodedata.normalize("NFKC", original).casefold():
-            if char.isspace() or char in "-\u2010\u2011\u2012\u2013\u2014\u00ad'\"\u2018\u2019\u201c\u201d`":
-                continue
-            chars.append(char)
-            positions.append(i)
-    return "".join(chars), positions
-
-
-class QuoteFinder:
-    """Finds where a quote really is in the document."""
-
-    def __init__(self, pages: list[str]):
-        self.text = "\n".join(pages)
-        self.page_starts = []
-        start = 0
-        for page in pages:
-            self.page_starts.append(start)
-            start += len(page) + 1
-        self.squashed, self.positions = _squash(self.text)
-
-    def find(self, quote: str, claimed_page: int) -> tuple[str, int] | None:
-        """Return the document's own wording and page, or None if it isn't there."""
-        needle, _ = _squash(quote)
-        if len(needle) < MIN_QUOTE_CHARS:
-            return None
-
-        found = None
-        at = self.squashed.find(needle)
-        while at != -1:
-            start = self.positions[at]
-            end = self.positions[at + len(needle) - 1] + 1
-            page = bisect_right(self.page_starts, start)
-            match = (" ".join(self.text[start:end].split()), page)
-            if page == claimed_page:
-                return match
-            found = found or match
-            at = self.squashed.find(needle, at + 1)
-        return found
-
-
 def _pages_that_fit(pages: list[str]) -> list[str]:
     """Whole pages up to the length limit, always at least one."""
     used = 0
@@ -172,8 +120,7 @@ def create_brief(pages: list[str]) -> dict:
             if match is None:
                 dropped += 1
                 continue
-            quote, page = match
-            sections[name].append({**point.model_dump(), "quote": quote, "page": page})
+            sections[name].append({**point.model_dump(), **match})
     sections["red_flags"].sort(key=lambda flag: flag["severity"] != "high")
 
     return {

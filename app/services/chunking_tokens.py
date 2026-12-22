@@ -64,6 +64,60 @@ def chunk_text_by_tokens(
     return chunks
 
 
+def chunk_pages(
+    pages: list[str],
+    chunk_size: int = 512,
+    overlap: int = 50,
+    model_name: str = "gpt-4o",
+) -> list[dict]:
+    """
+    Chunk a document like chunk_text_by_tokens, remembering the pages.
+
+    Blank pages are skipped and the rest joined by a blank line. Each chunk is
+    {"text", "page", "page_end", "page_offsets"}, where page_offsets lists
+    [offset in the chunk's text, page number] for every page the chunk touches.
+    Chunks may cross pages.
+    """
+    starts: list[tuple[int, int]] = []  # (where the page starts in text, page number)
+    kept, position = [], 0
+    for number, page in enumerate(pages, start=1):
+        if not page.strip():
+            continue
+        if kept:
+            position += 2
+        starts.append((position, number))
+        kept.append(page)
+        position += len(page)
+    text = "\n\n".join(kept)
+    if not text:
+        return []
+
+    encoding = get_encoding(model_name)
+    tokens = encoding.encode(text)
+    _, offsets = encoding.decode_with_offsets(tokens)
+
+    def page_at(char: int) -> int:
+        return next(number for at, number in reversed(starts) if at <= char)
+
+    chunks = []
+    start = 0
+    while True:
+        end = min(start + chunk_size, len(tokens))
+        begin, finish = offsets[start], offsets[end] if end < len(tokens) else len(text)
+        page_offsets = [[0, page_at(begin)]] + [
+            [at - begin, number] for at, number in starts if begin < at < finish
+        ]
+        chunks.append({
+            "text": text[begin:finish],
+            "page": page_at(begin),
+            "page_end": page_at(max(begin, finish - 1)),
+            "page_offsets": page_offsets,
+        })
+        if end == len(tokens):
+            return chunks
+        start += chunk_size - overlap
+
+
 def chunk_text(
     text: str,
     chunk_size: int = 100,

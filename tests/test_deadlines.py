@@ -21,7 +21,6 @@ from app.services.deadlines import (
     describe,
     dates_in_text,
     extract_deadlines,
-    find_page,
     resolve,
 )
 
@@ -80,10 +79,12 @@ class TestDates:
         assert dates_in_text("Due 03/04/2026, signed 25/04/2026.") == \
             {date(2026, 4, 3): False, date(2026, 4, 25): False}
 
-    def test_quote_page(self):
-        assert find_page("Rent is due on the 1st", PAGES, 1) == 2
-        assert find_page("for 12 months. The Tenant must", PAGES, 1) == 1  # across a page break
-        assert find_page("not in the lease", PAGES, 1) is None
+    def test_quote_page(self, llm):
+        llm.deadlines = [{**RENT, "page": 1}, {**NOTICE, "quote": "for 12 months. The Tenant must"}]
+        rent, notice = extract_deadlines("s1", PAGES)
+        assert rent["page"] == 2  # corrected
+        assert (notice["page"], notice["page_end"]) == (1, 2)  # across a page break
+        assert notice["quote"] == "for 12 months. The Tenant must"
 
 
 @pytest.fixture
@@ -113,6 +114,7 @@ class TestExtract:
         assert [d["title"] for d in found] == ["Rent due", "Inspection", "Last day to give notice", "Pay the invoice"]
         rent, invented, notice, invoice = found
         assert notice["date"] == "2026-11-01" and notice["page"] == 2 and notice["checks"] == []
+        assert notice["quote"] == "give 60 days' notice before the end of the term"  # document's wording
         assert notice["calculation"] == "1 January 2026, plus 12 months, minus 1 day, minus 60 days"
         assert rent["repeats"] == "monthly" and rent["checks"] == []
         assert invented["checks"] == ["5 May 2026 was not found in the document."]

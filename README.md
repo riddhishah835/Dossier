@@ -11,6 +11,7 @@ A video and PDF processing agent that enables document ingestion, chunking, embe
 - **RAG Pipeline**: Retrieval-Augmented Generation for Q&A
 - **Document Comparison**: See what changed between two documents, with the clause and page for each difference
 - **Answers in Your Language**: Pick a language, or let Dossier reply in the language of your question, even when the document is in another
+- **Page Citations**: Every answer lists the exact lines it is based on and their pages, checked against the document
 - **Contract Brief**: One page on what you pay, what you must do, how to cancel and the penalties, plus red flags, each with the exact wording and page
 - **Deadlines**: Find renewals, notice periods and payment dates, and export them to your calendar
 - **Web Interface**: React-based frontend for interaction

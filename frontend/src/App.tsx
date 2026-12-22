@@ -11,11 +11,41 @@ interface Session {
   chunk_count: number;
 }
 
+interface Citation {
+  quote: string;
+  page: number | null;
+  page_end: number | null;
+}
+
 interface Message {
   role: 'user' | 'assistant' | 'system' | 'error';
   content: string;
   timestamp?: string;
+  citations?: Citation[]; // Absent on answers saved before citations existed
 }
+
+const citationPages = (c: Citation) =>
+  c.page === null ? null : c.page_end && c.page_end !== c.page ? `pages ${c.page}–${c.page_end}` : `page ${c.page}`;
+
+// Under each answer: the exact lines it rests on, as written in the document
+const Citations = ({ citations }: { citations: Citation[] }) => (
+  <div className="citations">
+    {citations.length === 0 ? (
+      <p className="citation-none">No exact line from the document was found for this answer.</p>
+    ) : (
+      <ul>
+        {citations.map((c, i) => (
+          <li key={i}>
+            <q dir="auto">{c.quote}</q>{' '}
+            <span className="citation-page">
+              {citationPages(c) ?? '(page unknown: upload this document again to see page numbers)'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    )}
+  </div>
+);
 
 interface Language {
   code: string;
@@ -270,7 +300,8 @@ export default function App() {
       const mappedHistory: Message[] = data.history.map((turn: any) => ({
         role: turn.role === 'user' ? 'user' : 'assistant',
         content: turn.content,
-        timestamp: 'ARCHIVE'
+        timestamp: 'ARCHIVE',
+        citations: turn.citations
       }));
 
       setHistory(mappedHistory.length > 0 ? mappedHistory : [
@@ -331,7 +362,7 @@ export default function App() {
       setIsTransmitting(false);
 
       // Trigger typewriter animation
-      startTypewriter(data.answer);
+      startTypewriter(data.answer, data.citations);
     } catch (err: any) {
       setIsTransmitting(false);
       appendSystemError(`TRANSMISSION ERROR: ${err.message.toUpperCase()}`);
@@ -339,7 +370,7 @@ export default function App() {
   };
 
   // Typewriter reveal using requestAnimationFrame
-  const startTypewriter = (text: string) => {
+  const startTypewriter = (text: string, citations?: Citation[]) => {
     setIsTypingText(true);
     setTypedText('');
 
@@ -364,7 +395,8 @@ export default function App() {
         setHistory(prev => [...prev, {
           role: 'assistant',
           content: text,
-          timestamp: getFormattedTime()
+          timestamp: getFormattedTime(),
+          citations
         }]);
         setTypedText('');
       }
@@ -574,6 +606,7 @@ export default function App() {
                     <span className="timestamp">[{msg.timestamp || '00:00:00'}]</span>
                     <span className="role-label">{roleLabel}:</span>
                     <span className="message-text" dir="auto">{msg.content}</span>
+                    {msg.role === 'assistant' && msg.citations && <Citations citations={msg.citations} />}
                   </div>
                 );
               })}
